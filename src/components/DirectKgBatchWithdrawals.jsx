@@ -58,10 +58,13 @@ const scanLabel = (value) => {
   const text = String(value || '').trim();
   return text && !isRawQrPayload(text) && !isUuid(text) ? text : 'Manga escaneada';
 };
-const unitHumanLabel = (unit, fallback) => {
-  const identity = String(unit?.identidad?.m || '').trim();
-  return identity || scanLabel(unit?.codigo || fallback);
+const sleeveCode = (unit) => {
+  const productionCode = String(unit?.identidad?.m || '').trim();
+  if (productionCode) return productionCode;
+  const code = String(unit?.codigo || '').trim();
+  return /^(?:INV|UNION|MESA)-(?:[A-Z0-9]+-)*[A-Z0-9]+$/.test(code) ? code : '';
 };
+const unitHumanLabel = (unit, fallback) => sleeveCode(unit) || scanLabel(unit?.codigo || fallback);
 const outgoingEligibilityError = (unit, label) => {
   const humanLabel = unitHumanLabel(unit, label);
   if (!unit?.id) return `${humanLabel} no tiene una identidad KG válida.`;
@@ -70,7 +73,7 @@ const outgoingEligibilityError = (unit, label) => {
     ? `Ya salió a Armado: ${humanLabel}.`
     : `${humanLabel} ya no está disponible para salida.`;
   if (!Number.isInteger(unitVersion(unit)) || unitVersion(unit) <= 0) return `${humanLabel} no tiene una versión válida.`;
-  if (!String(unit?.identidad?.m || '').trim()) return `${humanLabel} no tiene una identidad humana OF-OT-M.`;
+  if (!sleeveCode(unit)) return `${humanLabel} no tiene un código de manga reconocido.`;
   if (unit.estado && unit.estado !== 'ACTIVA') return `${humanLabel} no está activa para salida.`;
   const kg = Number(unitKg(unit));
   if (!Number.isFinite(kg) || kg <= 0) return `${humanLabel} no tiene KG verificados disponibles.`;
@@ -135,6 +138,7 @@ const normalizeRestoredCandidateStatus = (candidate) => {
   if (candidate?.status === 'withdrawn') return 'withdrawn';
   if (candidate?.status === 'needs_revalidation') return 'needs_revalidation';
   if (candidate?.status === 'conflict') {
+    if (/no tiene una identidad humana OF-OT-M/i.test(String(candidate.error || ''))) return 'needs_revalidation';
     if (/ya fue retirada para armado|ya salió a armado/i.test(String(candidate.error || ''))) return 'withdrawn';
     return isTransientNetworkError(new Error(candidate.error || '')) ? 'needs_revalidation' : 'conflict';
   }
@@ -233,10 +237,7 @@ const outgoingIdentity = (unit) => {
   const piece = identity.pieza || {};
   const color = identity.color || {};
   return {
-    // `m` is the human-facing OF-OT-M identifier supplied by the resolver.
-    // Never synthesize it from technical fields: an absent identity must be
-    // visible as incomplete rather than silently displaying the KG code.
-    m: identity.m || null,
+    m: sleeveCode(unit),
     pieceName: piece.nombre || unit?.articulo?.nombre || '',
     colorName: color.nombre || unit?.color || unit?.color_nombre || 'Color no informado',
     colorHex: color.hex || unit?.color_hex || null,
@@ -1063,7 +1064,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
           inputRef={codeRef}
           fullWidth
           autoFocus
-          label="Escanear QR de manga KG"
+          label="Escanear etiqueta de manga"
           helperText="Presiona Enter para agregar; el escaneo no cambia stock."
           value={code}
           disabled={readOnly || reviewing || confirming || revalidating || !!pending || !!complete}

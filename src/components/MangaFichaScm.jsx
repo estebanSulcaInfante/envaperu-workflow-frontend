@@ -43,7 +43,7 @@ const uncertainFailure = (error) => {
 // eslint-disable-next-line react-refresh/only-export-components
 export function parseMangaQr(rawValue) {
   const raw = clean(rawValue);
-  if (!raw) return { error: 'Escanea un QR o escribe el código visible de la manga.' };
+  if (!raw) return { error: 'Escanea la etiqueta o escribe el código de la manga.' };
   if (raw.startsWith('{')) {
     try {
       const payload = JSON.parse(raw);
@@ -340,7 +340,7 @@ export default function MangaFichaScm() {
               inputRef={scanRef}
               autoFocus
               fullWidth
-              label="Etiqueta o código OF–OT–M"
+              label="Etiqueta o código de manga"
               value={rawCode}
               onChange={(event) => setRawCode(event.target.value)}
 

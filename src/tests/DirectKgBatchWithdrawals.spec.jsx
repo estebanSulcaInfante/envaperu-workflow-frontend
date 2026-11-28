@@ -36,7 +36,7 @@ const unit = (id, code, version = 3) => ({
 });
 
 const scan = async (value) => {
-  const input = screen.getByLabelText('Escanear QR de manga KG');
+  const input = screen.getByLabelText('Escanear etiqueta de manga');
   fireEvent.change(input, { target: { value } });
   fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(screen.getAllByText(value).length).toBeGreaterThan(0));
@@ -78,7 +78,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 const sendScan = (value) => {
-  const input = screen.getByLabelText('Escanear QR de manga KG');
+  const input = screen.getByLabelText('Escanear etiqueta de manga');
   fireEvent.change(input, { target: { value } });
   fireEvent.keyDown(input, { key: 'Enter' });
 };
@@ -139,7 +139,7 @@ describe('salida directa KG a Armado', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quitar del lote OF-A-OT-A-M-A', exact: true }));
     expect(JSON.parse(localStorage.getItem(draftKey)).candidates).toHaveLength(0);
     expect(confirmButton()).toBeDisabled();
-    await waitFor(() => expect(screen.getByLabelText('Escanear QR de manga KG')).toHaveFocus());
+    await waitFor(() => expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveFocus());
     expect(api.create).not.toHaveBeenCalled();
   });
 
@@ -158,7 +158,7 @@ describe('salida directa KG a Armado', () => {
   it('activa y prueba audio suspendido en el mismo gesto sin bloquear nuevas lecturas', async () => {
     audio.status = 'suspended';
     render(<DirectKgBatchWithdrawals />);
-    expect(screen.getByLabelText('Escanear QR de manga KG')).toBeEnabled();
+    expect(screen.getByLabelText('Escanear etiqueta de manga')).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Activar y probar sonido' }));
     await waitFor(() => expect(audio.activate).toHaveBeenCalledTimes(1));
     expect(audio.play).toHaveBeenCalledWith('accepted');
@@ -246,6 +246,21 @@ describe('salida directa KG a Armado', () => {
     expect(within(list).getByRole('button', { name: 'Quitar del lote OF-009-OT-010-M-002' })).toBeVisible();
   });
 
+  it.each(['INV-MESA-3B0F6442D1A0', 'UNION-8A00DC4070A1'])('revalida la tarjeta guardada y permite revisar y enviar la manga %s sin OF', async (codigo) => {
+    const mesa = { ...unit('uuid-kg', codigo), estado_logistico: 'RECIBIDA_ALMACEN', kg_verificados: '6.200',
+      identidad: { m: null, of: null, ot: null, pieza: { nombre: 'TAPA DE LLANTAS DE VOLQUETE' } } };
+    api.resolve.mockResolvedValue({ unit: mesa });
+    localStorage.setItem(draftKey, JSON.stringify({ context: 'ARMADO', reason: 'Armado', holderId: 9,
+      candidates: [{ code: codigo, status: 'conflict', unit: mesa, error: codigo + ' no tiene una identidad humana OF-OT-M.' }] }));
+    render(<DirectKgBatchWithdrawals />);
+    expect(await screen.findByText('Lista para enviar')).toBeVisible();
+    expect(screen.getByText(codigo)).toBeVisible();
+    expect(api.create).not.toHaveBeenCalled();
+    await confirmExplicitly();
+    await waitFor(() => expect(api.create).toHaveBeenCalled());
+    expect(api.create.mock.calls[0][0].items).toEqual([{ unit_id: 'uuid-kg', version: mesa.version }]);
+  });
+
   it('rechaza una unidad sin identidad.m y conserva el código leído en conflicto', async () => {
     api.resolve.mockResolvedValue({ unit: {
       ...unit('A', 'QR-LEIDO'),
@@ -255,7 +270,7 @@ describe('salida directa KG a Armado', () => {
     await scan('QR-LEIDO');
 
     const list = screen.getByRole('list', { name: 'Lecturas pendientes' });
-    expect(within(list).getByText(/no tiene una identidad humana OF-OT-M/i)).toBeVisible();
+    expect(within(list).getByText(/no tiene un código de manga reconocido/i)).toBeVisible();
     expect(within(list).getByRole('button', { name: 'Reintentar QR-LEIDO' })).toBeVisible();
     expect(within(list).queryByText('Lista para enviar')).not.toBeInTheDocument();
     expect(within(list).queryByText(/OF-001.*OT-001/)).not.toBeInTheDocument();
@@ -382,7 +397,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />);
     await scan('QR-1');
     api.resolve.mockResolvedValue({ unit: unit('QR-1', 'QR-1-alias') });
-    const input = screen.getByLabelText('Escanear QR de manga KG');
+    const input = screen.getByLabelText('Escanear etiqueta de manga');
     fireEvent.change(input, { target: { value: 'QR-1-alias' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(api.resolve).toHaveBeenCalledTimes(2));
@@ -462,7 +477,7 @@ describe('salida directa KG a Armado', () => {
     api.resolve.mockImplementation((code) => code === 'QR-1' ? first.promise : Promise.resolve({ unit: unit(code, code) }));
     render(<DirectKgBatchWithdrawals />);
     sendScan('QR-1');
-    expect(screen.getByLabelText('Escanear QR de manga KG')).toBeEnabled();
+    expect(screen.getByLabelText('Escanear etiqueta de manga')).toBeEnabled();
     sendScan('QR-2');
     await act(async () => first.resolve({ unit: unit('QR-1', 'QR-1') }));
     await waitFor(() => expect(api.resolve).toHaveBeenCalledWith('QR-2'));
@@ -474,7 +489,7 @@ describe('salida directa KG a Armado', () => {
     const first = deferred(); const second = deferred();
     api.resolve.mockImplementation(code => code === 'A' ? first.promise : second.promise);
     render(<DirectKgBatchWithdrawals />); await chooseContext();
-    const input = screen.getByLabelText('Escanear QR de manga KG'); input.focus();
+    const input = screen.getByLabelText('Escanear etiqueta de manga'); input.focus();
     sendScan('A'); sendScan('B');
     const queue = screen.getByRole('list', { name: 'Lecturas pendientes' });
     expect(within(queue).getAllByRole('listitem')).toHaveLength(2);
@@ -568,7 +583,7 @@ describe('salida directa KG a Armado', () => {
     for (let index = 0; index < 32; index += 1) sendScan(`Q${index}`);
     sendScan('EXTRA');
     expect(within(screen.getByRole('list', { name: 'Lecturas pendientes' })).getAllByRole('listitem')).toHaveLength(32);
-    expect(screen.getByLabelText('Escanear QR de manga KG')).toHaveValue('EXTRA');
+    expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveValue('EXTRA');
     expect(screen.getByText(/cola.*llena|límite.*32/i)).toBeVisible();
     expect(api.resolve).toHaveBeenCalledTimes(1); expect(api.create).not.toHaveBeenCalled();
     await act(async () => first.resolve({ unit: unit('Q0', 'Q0') }));
@@ -590,7 +605,7 @@ describe('salida directa KG a Armado', () => {
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
       expect(screen.getByRole('alert', { name: /La cola esta llena/ })).toBeVisible();
-      expect(screen.getByLabelText('Escanear QR de manga KG')).toHaveValue('EXTRA');
+      expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveValue('EXTRA');
       expect(api.create).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -643,7 +658,7 @@ describe('salida directa KG a Armado', () => {
     expect(api.resolve).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Volver a editar' }));
     expect(screen.queryByRole('region', { name: 'Resumen de salida' })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('Escanear QR de manga KG')).toHaveFocus());
+    await waitFor(() => expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveFocus());
     expect(api.create).not.toHaveBeenCalled();
   });
 
@@ -657,7 +672,7 @@ describe('salida directa KG a Armado', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar salida a Armado' }));
     await waitFor(() => expect(api.workers).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('Selecciona un tenedor físico vigente para Armado.')).toBeVisible();
-    expect(screen.getByLabelText('Escanear QR de manga KG')).toHaveFocus();
+    expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveFocus();
     expect(api.create).not.toHaveBeenCalled();
   });
 
@@ -914,6 +929,6 @@ describe('salida directa KG a Armado', () => {
     await confirmExplicitly();
     fireEvent.click(await screen.findByRole('button', { name: 'Nueva salida' }));
     expect(screen.queryByText(/salida confirmada/i)).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Escanear QR de manga KG')).toBeEnabled();
+    expect(screen.getByLabelText('Escanear etiqueta de manga')).toBeEnabled();
   });
 });
