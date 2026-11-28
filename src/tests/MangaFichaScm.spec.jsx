@@ -61,6 +61,28 @@ beforeEach(() => {
 });
 
 describe('ficha de manga SCM', () => {
+  it('consulta una manga de mesa por sus barras y muestra sus kilos y custodia', async () => {
+    const mesaCode = 'INV-MESA-3B0F6442D1A0';
+    resolverFichaMangaScm.mockResolvedValue({
+      manga: { id: 'kg-1', codigo: mesaCode, articulo_nombre: 'Tapa de llantas de volquete' },
+      pesaje: { peso_neto_kg: '6.200', origen: 'MESA' },
+      estado_produccion: { dominio: 'SCM_MESA_KG' },
+      inventario_kg: { unidad_estado_logistico: 'RECIBIDA_ALMACEN' },
+      acciones: {},
+    });
+    render(<MangaFichaScm />);
+    const input = screen.getByRole('textbox', { name: /Etiqueta o código/i });
+    fireEvent.change(input, { target: { value: mesaCode } });
+    fireEvent.submit(input.closest('form'));
+
+    expect(await screen.findByText(mesaCode)).toBeInTheDocument();
+    expect(resolverFichaMangaScm).toHaveBeenCalledWith(mesaCode);
+    expect(screen.getByText('Recibida en almacén')).toBeInTheDocument();
+    expect(screen.getByText('6.200 kg')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Acciones de pesaje' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Último control')).not.toBeInTheDocument();
+  });
+
   it('resuelve el JSON completo del QR al pulsar Enter y muestra identidad operativa', async () => {
     await openFicha();
 

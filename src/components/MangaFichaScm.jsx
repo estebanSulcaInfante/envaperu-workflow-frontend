@@ -76,6 +76,7 @@ function statusLabel(value) {
 function logisticsLabel(value) {
   const normalized = clean(value).toUpperCase();
   if (normalized === 'RETIRADA_ARMADO') return 'Salida a Armado';
+  if (normalized === 'RECIBIDA_ALMACEN') return 'Recibida en almacén';
   if (normalized === 'RETIRADA_CLIENTE_MN31') return 'Despachada a cliente';
   if (normalized === 'DISPONIBLE_PRODUCCION') return 'Disponible en Producción';
   if (normalized === 'EN_PRODUCCION') return 'En Producción';
@@ -153,6 +154,7 @@ export default function MangaFichaScm() {
 
   const mangaId = clean(weighing?.manga_id || detail?.manga?.id || detail?.manga?.public_id || detail?.id || detail?.secciones?.identidad?.item?.public_id);
   const identity = detail?.manga || detail?.secciones?.identidad?.item || {};
+  const isMesa = detail?.estado_produccion?.dominio === 'SCM_MESA_KG';
   const article = identity.articulo || { nombre: identity.articulo_nombre, codigo: identity.articulo_codigo || identity.pieza_color_sku };
   const mangaVersion = first(detail?.acciones?.reabrir?.version, detail?.manga?.version, weighing?.manga_version);
   const mangaState = first(detail?.estado_produccion?.estado_manga, weighing?.estado_manga, identity.estado, detail?.secciones?.identidad?.item?.estado);
@@ -366,8 +368,10 @@ export default function MangaFichaScm() {
                   <Typography variant="body1" fontWeight={750}>{identity.codigo || scannedCode}</Typography>
                 </Box>
                 <Stack alignItems={{ xs: 'flex-start', md: 'flex-end' }} spacing={.5}>
+                  {!isMesa && <>
                   <Typography variant="overline" color="text.secondary">Pesaje</Typography>
                   <Typography variant="h6" fontWeight={850}>{detail.estado_produccion?.cerrada || weighing.final_vigente ? 'Cerrado' : mangaState === 'EN_LLENADO' ? 'En llenado' : statusLabel(mangaState)}</Typography>
+                  </>}
                   <Typography variant="overline" color="text.secondary">Custodia</Typography>
                   <Typography variant="body2" fontWeight={750}>{logisticsLabel(logisticsState)}</Typography>
                 </Stack>
@@ -377,13 +381,13 @@ export default function MangaFichaScm() {
                 <Box><Typography variant="caption" color="text.secondary">Artículo</Typography><Typography variant="body2" fontWeight={750}>{article.codigo || article.nombre || '—'}</Typography></Box>
                 <Box><Typography variant="caption" color="text.secondary">Color</Typography><Typography variant="body2" fontWeight={750}>{identity.color_identidad?.nombre || identity.color || '—'}</Typography></Box>
                 <Box><Typography variant="caption" color="text.secondary">Peso neto</Typography><Typography variant="body2" fontWeight={750}>{formatKg(weighing.vigente?.peso_fisico_neto_kg ?? weighing.peso_neto_kg)}</Typography></Box>
-                <Box><Typography variant="caption" color="text.secondary">Último control</Typography><Typography variant="body2" fontWeight={750}>{formatKg(latestControl?.peso_neto_kg || latestControl?.peso_neto)}</Typography></Box>
+                {!isMesa && <Box><Typography variant="caption" color="text.secondary">Último control</Typography><Typography variant="body2" fontWeight={750}>{formatKg(latestControl?.peso_neto_kg || latestControl?.peso_neto)}</Typography></Box>}
               </Box>
               {weighing.origen && <Typography variant="caption" color="text.secondary">Origen del peso · {statusLabel(weighing.origen).toLocaleLowerCase('es-PE')}</Typography>}
             </Stack>
           </Paper>
 
-          <Paper component="section" variant="outlined" sx={{ p: { xs: 2, md: 2.5 } }}>
+          {!isMesa && <Paper component="section" variant="outlined" sx={{ p: { xs: 2, md: 2.5 } }}>
             <Stack spacing={1.5}>
               <Typography component="h2" variant="h6" fontWeight={850}>Acciones de pesaje</Typography>
               {!can('MANGA_REABRIR') && !can('MANGA_FINALIZAR_PARCIAL') && <Typography variant="body2">Tu cuenta tiene acceso de consulta.</Typography>}
@@ -399,7 +403,7 @@ export default function MangaFichaScm() {
               {can('MANGA_REABRIR') && (detail.estado_produccion?.cerrada || weighing.final_vigente) && eligibility.reopenReason && !eligibility.canReopen && <Alert severity="warning">{eligibility.reopenReason}</Alert>}
               {(can('MANGA_REABRIR') || can('MANGA_FINALIZAR_PARCIAL')) && !eligibility.canReopen && !eligibility.canClose && !eligibility.reopenReason && clean(mangaState).toUpperCase() !== 'EN_LLENADO' && <Typography variant="body2" color="text.secondary">No hay una acción de manga disponible para este estado o perfil.</Typography>}
             </Stack>
-          </Paper>
+          </Paper>}
 
         </Stack>
       )}
