@@ -24,6 +24,21 @@ export const listarMovimientosInventarioScm = (params = {}) => data(
   () => api.get('/scm/v1/inventario/movimientos', { ...config(), params: { limite: 100, ...params } }),
 );
 
+export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
+  const request = { ...config(), responseType: 'blob', ...(options.signal ? { signal: options.signal } : {}) };
+  if (piezaId !== null && piezaId !== undefined && piezaId !== '') {
+    request.params = { pieza_id: piezaId };
+  }
+  const response = await api.get('/scm/v1/inventario/kardex-piezas/exportar', request);
+  const disposition = response.headers?.['content-disposition'] || '';
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const quoted = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  return {
+    blob: response.data,
+    filename: encoded ? decodeURIComponent(encoded) : (quoted || 'kardex-piezas-wip.xlsx'),
+  };
+};
+
 export const registrarMovimientoInventarioScm = (payload) => data(
   () => api.post('/scm/v1/inventario/movimientos', payload, config(true)),
 );

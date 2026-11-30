@@ -9,7 +9,11 @@ vi.mock('../services/scmEngineeringApi', () => ({
   obtenerActorScm: () => 8,
 }));
 
-import { explorarSaldosInventarioScm, listarMovimientosInventarioScm } from '../services/scmInventoryApi';
+import {
+  explorarSaldosInventarioScm,
+  exportarKardexPiezasScm,
+  listarMovimientosInventarioScm,
+} from '../services/scmInventoryApi';
 
 describe('explorador paginado del Kardex', () => {
   beforeEach(() => {
@@ -38,6 +42,39 @@ describe('explorador paginado del Kardex', () => {
     expect(getMock).toHaveBeenCalledWith('/scm/v1/inventario/movimientos', {
       headers: { 'X-Actor-Id': '8' },
       params: { limite: 100, unidad: 'KG' },
+    });
+  });
+
+  it('descarga el Excel binario autenticado sin filtro por defecto o con pieza_id explícito', async () => {
+    getMock.mockResolvedValue({
+      data: new Blob(['xlsx']),
+      headers: { 'content-disposition': 'attachment; filename="kardex.xlsx"' },
+    });
+
+    await exportarKardexPiezasScm();
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/exportar', {
+      headers: { 'X-Actor-Id': '8' },
+      responseType: 'blob',
+    });
+
+    await exportarKardexPiezasScm(42);
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/exportar', {
+      headers: { 'X-Actor-Id': '8' },
+      params: { pieza_id: 42 },
+      responseType: 'blob',
+    });
+  });
+
+  it('propaga AbortSignal para cancelar una descarga si cambia el actor', async () => {
+    getMock.mockResolvedValue({ data: new Blob(['xlsx']), headers: {} });
+    const signal = new AbortController().signal;
+
+    await exportarKardexPiezasScm(null, { signal });
+
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/exportar', {
+      headers: { 'X-Actor-Id': '8' },
+      responseType: 'blob',
+      signal,
     });
   });
 });

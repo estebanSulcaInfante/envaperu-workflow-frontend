@@ -283,8 +283,8 @@ describe('TS-010N2: proyección única del workspace', () => {
     const warehouse = workspace.areas.find((area) => area.key === 'warehouse');
 
     expect(warehouse.features.map((item) => item.key)).toEqual([
-      'warehouse.kardex', 'warehouse.kardexPieces', 'warehouse.availability', 'warehouse.missingReview',
-      'warehouse.mangaFicha', 'warehouse.transfers', 'warehouse.operations',
+      'warehouse.kardexPieces', 'warehouse.availability', 'warehouse.missingReview',
+      'warehouse.mangaFicha', 'warehouse.kardex', 'warehouse.transfers', 'warehouse.operations',
     ]);
     expect(warehouse.features.map((item) => item.sectionHeading)).toEqual([
       'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS',

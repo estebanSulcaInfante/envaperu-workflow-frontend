@@ -38,7 +38,7 @@ describe('CTL-02 enlaces compatibles', () => {
     </Routes></MemoryRouter>);
     if (readable) {
       expect(screen.getByRole('heading', { name: 'Kardex y existencias' })).toBeVisible();
-      expect(screen.getByRole('link', { name: 'Abrir Kardex de piezas y WIP' }))
+      expect(screen.getByRole('link', { name: 'Abrir Inventario de piezas y WIP' }))
         .toHaveAttribute('href', '/almacen/kardex-piezas');
       expect(screen.queryByTestId('destination')).not.toBeInTheDocument();
     }

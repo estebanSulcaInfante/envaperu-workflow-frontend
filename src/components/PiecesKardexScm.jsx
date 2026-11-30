@@ -1,8 +1,14 @@
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
+  CircularProgress,
   Divider,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   FormControl,
   InputAdornment,
   InputLabel,
@@ -17,13 +23,18 @@ import {
   Typography,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import PageHeader from './ui/PageHeader';
 import { BalanceGrid, MovementGrid } from './inventoryKardexTables';
 import { useScmActor } from '../context/ScmActorContext';
-import { explorarSaldosInventarioScm, listarMovimientosInventarioScm } from '../services/scmInventoryApi';
+import {
+  explorarSaldosInventarioScm,
+  exportarKardexPiezasScm,
+  listarMovimientosInventarioScm,
+} from '../services/scmInventoryApi';
 import { mensajeErrorScm } from '../services/scmEngineeringApi';
 import { obtenerResumenInventarioScm } from '../services/scmWarehouseOperationsApi';
 
@@ -117,7 +128,7 @@ function SummaryCards({ totals, asOf, loading, error, hasData, onRetry }) {
       </Alert>
     );
   const cards = [
-    ['Saldo en Kardex', totals.physical],
+    ['Saldo registrado', totals.physical],
     ['Reservado', totals.reserved],
     ['No disponible', totals.unavailable],
     ['Libre', totals.free],
@@ -163,10 +174,10 @@ export default function PiecesKardexScm() {
   const { actorId, can } = useScmActor();
   if (!can('INVENTARIO_VER'))
     return <Alert severity="warning">No tienes permiso para consultar inventario.</Alert>;
-  return <PiecesKardexWorkspace key={actorId} />;
+  return <PiecesKardexWorkspace key={actorId} can={can} />;
 }
 
-function PiecesKardexWorkspace() {
+function PiecesKardexWorkspace({ can }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     tab: activeTab,
@@ -187,6 +198,13 @@ function PiecesKardexWorkspace() {
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [tableResult, setTableResult] = useState(null);
   const [summaryResult, setSummaryResult] = useState(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportPiece, setExportPiece] = useState(null);
+  const [exportState, setExportState] = useState('idle');
+  const [exportError, setExportError] = useState('');
+  const [exportNotice, setExportNotice] = useState('');
+  const exportController = useRef(null);
+  const mountedRef = useRef(true);
   const requestKey = JSON.stringify([criteria, page, cursor]);
   const currentTable = tableResult?.key === requestKey ? tableResult : null;
   const rows = currentTable?.items || EMPTY_ROWS;
@@ -196,6 +214,16 @@ function PiecesKardexWorkspace() {
   const stale = Boolean(error && currentTable?.updatedAt);
   const lastUpdatedAt = currentTable?.updatedAt;
   const summary = summaryResult?.data || EMPTY_SUMMARY;
+  const pieceOptions = useMemo(
+    () => (Array.isArray(summary.piezas) ? summary.piezas : [])
+      .filter((item) => item && item.id !== null && item.id !== undefined && String(item.nombre || '').trim())
+      .map((item) => ({
+        id: item.id,
+        nombre: String(item.nombre).trim(),
+        codigo: String(item.codigo || '').trim(),
+      })),
+    [summary],
+  );
   const summaryBusy = summaryResult?.version !== refreshVersion;
   const summaryError = summaryResult?.error;
   const asOf = summary.as_of;
@@ -203,6 +231,53 @@ function PiecesKardexWorkspace() {
   const refresh = () => {
     setRefreshVersion((value) => value + 1);
   };
+
+  const openExport = () => {
+    setExportPiece(null);
+    setExportError('');
+    setExportState('idle');
+    setExportOpen(true);
+  };
+
+  const closeExport = () => {
+    if (exportState !== 'loading') setExportOpen(false);
+  };
+
+  const downloadExport = async () => {
+    exportController.current?.abort();
+    const controller = new AbortController();
+    exportController.current = controller;
+    setExportState('loading');
+    setExportError('');
+    setExportNotice('');
+    try {
+      const workbook = await exportarKardexPiezasScm(exportPiece?.id, { signal: controller.signal });
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const objectUrl = globalThis.URL?.createObjectURL?.(workbook.blob);
+      if (!objectUrl) throw new Error('El navegador no pudo preparar el archivo Excel.');
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = workbook.filename || 'kardex-piezas-wip.xlsx';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      globalThis.URL?.revokeObjectURL?.(objectUrl);
+      setExportState('success');
+      setExportNotice(`Excel descargado: ${exportPiece?.nombre || 'todas las piezas y WIP'}.`);
+    } catch (cause) {
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setExportState('error');
+      setExportError(mensajeErrorScm(cause, 'No se pudo descargar el Excel. Revisa tu conexión e inténtalo de nuevo.'));
+    }
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      exportController.current?.abort();
+    };
+  }, []);
 
   const updateUrl = useCallback(
     (updates, replace = true) => {
@@ -278,7 +353,7 @@ function PiecesKardexWorkspace() {
           ...(previous?.key === requestKey ? previous : {}),
           key: requestKey,
           version: refreshVersion,
-          error: mensajeErrorScm(cause, 'No se pudo cargar el Kardex de piezas y WIP.'),
+          error: mensajeErrorScm(cause, 'No se pudo cargar el Inventario de piezas y WIP.'),
         }));
       });
     return () => {
@@ -327,11 +402,11 @@ function PiecesKardexWorkspace() {
     return (
       <Stack spacing={2.5}>
         <PageHeader
-          title="Kardex de piezas y WIP"
-          description="Consulta el saldo y los movimientos de piezas y subensambles en kilos."
+          title="Inventario de piezas y WIP"
+          description="Consulta el saldo registrado y los movimientos de piezas y subensambles en kilos."
         />
-        <Alert severity="info" role="status" aria-label="Cargando Kardex de piezas y WIP">
-          Cargando saldos y movimientos de piezas y WIP…
+        <Alert severity="info" role="status" aria-label="Cargando Inventario de piezas y WIP">
+          Cargando saldo registrado y movimientos de piezas y WIP…
         </Alert>
       </Stack>
     );
@@ -340,14 +415,35 @@ function PiecesKardexWorkspace() {
   return (
     <Stack spacing={2.5}>
       <PageHeader
-        title="Kardex de piezas y WIP"
-        description="Consulta el saldo y los movimientos de piezas y subensambles en kilos."
+        title="Inventario de piezas y WIP"
+        description="Consulta el saldo registrado y los movimientos de piezas y subensambles en kilos."
         actions={
-          <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
-            Actualizar
-          </Button>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
+            <Button startIcon={<DownloadOutlinedIcon />} variant="contained" onClick={openExport}>
+              Exportar a Excel
+            </Button>
+            <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
+              Actualizar
+            </Button>
+          </Stack>
         }
       />
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }} flexWrap="wrap" useFlexGap>
+        {can('INVENTARIO_CONTEO_C66') && (
+          <Button component={RouterLink} to="/almacen/inventario-c66" variant="text" size="small">
+            Conteo C66
+          </Button>
+        )}
+        {can('INVENTARIO_VER') && (
+          <Button component={RouterLink} to="/almacen/revision-faltantes" variant="text" size="small">
+            Revisión de faltantes
+          </Button>
+        )}
+        <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 520 }}>
+          Al cerrar un conteo completo se solicita la revisión. La aprobación registra el ajuste en el Kardex.
+        </Typography>
+      </Stack>
+      {exportNotice && <Alert severity="success" onClose={() => setExportNotice('')}>{exportNotice}</Alert>}
       {error && !stale && (
         <Alert
           severity="error"
@@ -385,12 +481,12 @@ function PiecesKardexWorkspace() {
         <Tabs
           value={activeTab}
           onChange={(_event, value) => changeTab(value)}
-          aria-label="Vistas del Kardex de piezas y WIP"
+          aria-label="Vistas del Inventario de piezas y WIP"
           variant="scrollable"
           scrollButtons="auto"
         >
           <Tab value="balances" label={`Saldos${activeTab === 'balances' ? ` · ${pageMeta.total}` : ''}`} />
-          <Tab value="movements" label={`Movimientos${activeTab === 'movements' ? ` · ${pageMeta.total}` : ''}`} />
+          <Tab value="movements" label={`Movimientos de Kardex${activeTab === 'movements' ? ` · ${pageMeta.total}` : ''}`} />
         </Tabs>
         <Divider />
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ p: 2 }}>
@@ -484,13 +580,15 @@ function PiecesKardexWorkspace() {
             Cargando resultados…
           </Alert>
         ) : activeTab === 'movements' ? (
-          <MovementGrid items={rows} busy={Boolean(error)} compact />
+          <MovementGrid items={rows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" showPieceMetadata />
         ) : (
           <BalanceGrid
             items={rows}
             busy={Boolean(error)}
             compact
-            balanceLabel="Saldo en Kardex"
+            ariaLabel="Saldo registrado"
+            balanceLabel="Saldo registrado"
+            showPieceMetadata
             emptyMessage={
               debouncedQuery || location !== 'TODAS' || availability !== 'TODOS'
                 ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
@@ -516,6 +614,53 @@ function PiecesKardexWorkspace() {
           labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
         />
       </Paper>
+      <Dialog open={exportOpen} onClose={closeExport} fullWidth maxWidth="sm">
+        <DialogTitle>Exportar Kardex a Excel</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Typography>
+              El archivo incluye las hojas <strong>Saldos</strong> y <strong>Movimientos</strong>, con todos sus registros.
+            </Typography>
+            <Autocomplete
+              options={pieceOptions}
+              value={exportPiece}
+              onChange={(_event, value) => setExportPiece(value)}
+              isOptionEqualToValue={(option, value) => String(option.id) === String(value.id)}
+              getOptionKey={(option) => String(option.id)}
+              getOptionLabel={(option) => option?.nombre || ''}
+              noOptionsText="No hay piezas en el resumen"
+              renderOption={(props, option) => {
+                const { key, ...optionProps } = props;
+                return (
+                  <li key={key || option.id} {...optionProps}>
+                    <Stack spacing={0.15}>
+                      <Typography>{option.nombre}</Typography>
+                      {option.codigo && <Typography variant="caption" color="text.secondary">{option.codigo}</Typography>}
+                    </Stack>
+                  </li>
+                );
+              }}
+              renderInput={(params) => <TextField {...params} label="Pieza (opcional)" helperText="Por defecto: todas las piezas y WIP" />}
+            />
+            <Typography variant="body2" color="text.secondary">
+              Alcance seleccionado: <strong>{exportPiece?.nombre || 'Todas las piezas y WIP'}</strong>
+            </Typography>
+            {exportState === 'loading' && (
+              <Alert severity="info" role="status" icon={<CircularProgress size={18} />}>
+                Preparando el Excel…
+              </Alert>
+            )}
+            {exportState === 'error' && <Alert severity="error">{exportError}</Alert>}
+            {exportState === 'success' && <Alert severity="success">Descarga iniciada.</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeExport} disabled={exportState === 'loading'}>Cerrar</Button>
+          <Button onClick={downloadExport} variant="contained" disabled={exportState === 'loading'}>
+            {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }

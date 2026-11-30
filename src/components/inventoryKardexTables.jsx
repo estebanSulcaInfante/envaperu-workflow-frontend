@@ -1,6 +1,8 @@
 import {
   Alert,
+  Box,
   Chip,
+  Stack,
   Table,
   TableBody,
   TableCell,
@@ -16,6 +18,29 @@ const inventoryUnit = (item) =>
   item?.unidad || item?.unidad_inventario || item?.articulo?.unidad_inventario || item?.articulo?.unidad || 'UN';
 const displayDate = (value) => (value ? new Date(value).toLocaleString('es-PE') : '—');
 const movementType = (value) => String(value || '—').replaceAll('_', ' ');
+const COLOR_HEX = /^#[\da-f]{3}(?:[\da-f]{3})?$/i;
+const identity = (value) => (String(value || '').trim() || 'Sin registro');
+const articleName = (item) => item?.articulo_nombre || item?.articulo?.nombre || 'Sin registro';
+const articleCode = (item) => item?.articulo_codigo || item?.articulo?.codigo || '—';
+const isWip = (item) => String(item?.clase || item?.articulo?.clase || '').toUpperCase().includes('WIP');
+const pieceOrWipName = (item) => item?.pieza_nombre || (isWip(item) ? articleName(item) : 'Sin registro');
+
+function ColorLabel({ name, hex }) {
+  const validHex = typeof hex === 'string' && COLOR_HEX.test(hex.trim()) ? hex.trim() : null;
+  return (
+    <Stack component="span" direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, display: 'inline-flex' }}>
+      {validHex && (
+        <Box
+          component="span"
+          data-testid={`kardex-color-swatch-${validHex}`}
+          aria-hidden="true"
+          sx={{ width: 14, height: 14, flex: '0 0 auto', borderRadius: '50%', bgcolor: validHex, border: '1px solid', borderColor: 'divider' }}
+        />
+      )}
+      <Box component="span" sx={{ overflowWrap: 'anywhere' }}>{identity(name)}</Box>
+    </Stack>
+  );
+}
 const compactTable = {
   width: '100%',
   minWidth: 0,
@@ -34,16 +59,18 @@ export function BalanceGrid({
   emptyMessage = 'No hay saldos que coincidan con los filtros.',
   balanceLabel = 'Físico',
   compact = false,
+  ariaLabel = 'Saldos del Kardex',
+  showPieceMetadata = false,
 }) {
   const narrowViewport = useMediaQuery('(max-width:899px)');
   const compactLayout = compact && narrowViewport;
   if (compactLayout) {
     return (
       <TableContainer sx={{ maxHeight: 560 }}>
-        <Table size="small" aria-label="Saldos del Kardex" sx={compactTable}>
+        <Table size="small" aria-label={ariaLabel} sx={compactTable}>
           <TableHead>
             <TableRow>
-              <TableCell>Artículo y ubicación</TableCell>
+              <TableCell>Pieza / WIP y ubicación</TableCell>
               <TableCell align="right">{balanceLabel}</TableCell>
               <TableCell align="right">Libre</TableCell>
             </TableRow>
@@ -60,16 +87,31 @@ export function BalanceGrid({
               return (
                 <TableRow key={item.id}>
                   <TableCell>
-                    <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>
-                      {article.nombre || item.articulo_nombre || '—'}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ display: 'block', overflowWrap: 'anywhere' }}
-                    >
-                      Código: {article.codigo || item.articulo_codigo || '—'}
-                    </Typography>
+                    {showPieceMetadata ? (
+                      <>
+                        <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>
+                          Pieza / WIP: {pieceOrWipName(item)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Artículo: {articleName(item)} · Código: {articleCode(item)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Moldes registrados: {identity(item.molde_nombre)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Color: <ColorLabel name={item.color_nombre} hex={item.color_hex} />
+                        </Typography>
+                      </>
+                    ) : (
+                      <>
+                        <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>
+                          {article.nombre || item.articulo_nombre || '—'}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Código: {article.codigo || item.articulo_codigo || '—'}
+                        </Typography>
+                      </>
+                    )}
                     <Typography variant="body2" fontWeight={650} sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
                       {location.nombre || item.ubicacion_nombre || '—'} ·{' '}
                       {location.codigo || item.ubicacion_codigo || '—'}
@@ -113,9 +155,9 @@ export function BalanceGrid({
       <Table
         size="small"
         stickyHeader
-        aria-label="Saldos del Kardex"
+        aria-label={ariaLabel}
         sx={{
-          minWidth: 1050,
+          minWidth: showPieceMetadata ? 1000 : 1050,
           '& th': { fontWeight: 800, whiteSpace: 'nowrap' },
           '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' },
           '& tbody tr:hover': { bgcolor: 'primary.50' },
@@ -124,14 +166,37 @@ export function BalanceGrid({
       >
         <TableHead>
           <TableRow>
-            <TableCell>Código</TableCell>
-            <TableCell>Artículo</TableCell>
-            <TableCell>Clase</TableCell>
-            <TableCell>Ubicación</TableCell>
-            <TableCell align="right">{balanceLabel}</TableCell>
-            <TableCell align="right">Reservado</TableCell>
-            <TableCell align="right">No disponible</TableCell>
-            <TableCell align="right">Libre</TableCell>
+            {showPieceMetadata ? (
+              <>
+                <TableCell>Pieza / WIP</TableCell>
+                <TableCell sx={{ minWidth: 140 }}>Color</TableCell>
+                <TableCell sx={{ minWidth: 140 }}>Moldes registrados</TableCell>
+              </>
+            ) : (
+              <>
+                <TableCell>Código</TableCell>
+                <TableCell>Artículo</TableCell>
+              </>
+            )}
+            {showPieceMetadata ? (
+              <>
+                <TableCell align="right">{balanceLabel}</TableCell>
+                <TableCell align="right">Libre</TableCell>
+                <TableCell align="right">Reservado</TableCell>
+                <TableCell align="right">No disponible</TableCell>
+                <TableCell>Clase</TableCell>
+                <TableCell>Ubicación</TableCell>
+              </>
+            ) : (
+              <>
+                <TableCell>Clase</TableCell>
+                <TableCell>Ubicación</TableCell>
+                <TableCell align="right">{balanceLabel}</TableCell>
+                <TableCell align="right">Reservado</TableCell>
+                <TableCell align="right">No disponible</TableCell>
+                <TableCell align="right">Libre</TableCell>
+              </>
+            )}
             <TableCell>Actualizado</TableCell>
           </TableRow>
         </TableHead>
@@ -142,55 +207,85 @@ export function BalanceGrid({
             const unit = inventoryUnit(item);
             return (
               <TableRow key={item.id}>
-                <TableCell sx={{ fontWeight: 800, whiteSpace: 'nowrap', overflowWrap: 'anywhere' }}>
-                  {article.codigo || item.articulo_codigo || '—'}
-                </TableCell>
-                <TableCell>
-                  <Typography fontWeight={700}>{article.nombre || item.articulo_nombre || '—'}</Typography>
-                </TableCell>
-                <TableCell>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={String(article.clase || item.clase || '—').replaceAll('_', ' ')}
-                  />
-                </TableCell>
-                <TableCell>
-                  <Typography variant="body2" fontWeight={650}>
-                    {location.nombre || item.ubicacion_nombre || '—'}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {location.codigo || item.ubicacion_codigo || '—'}
-                  </Typography>
-                </TableCell>
-                {[
-                  item.cantidad_fisica ?? item.fisico,
-                  item.cantidad_reservada ?? item.reservado,
-                  item.cantidad_no_disponible ?? item.no_disponible,
-                ].map((value, index) => (
-                  <TableCell
-                    key={`${item.id}-${index}`}
-                    align="right"
-                    sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
-                  >
-                    {value ?? '0'} {unit}
-                  </TableCell>
-                ))}
-                <TableCell align="right">
-                  <Chip
-                    size="small"
-                    color={number(item.cantidad_libre ?? item.libre) > 0 ? 'success' : 'default'}
-                    label={`${item.cantidad_libre ?? item.libre ?? '0'} ${unit}`}
-                    sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }}
-                  />
-                </TableCell>
+                {showPieceMetadata ? (
+                  <>
+                    <TableCell sx={{ minWidth: 220 }}>
+                      <Typography fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{pieceOrWipName(item)}</Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                        Artículo: {articleName(item)} · Código: {articleCode(item)}
+                      </Typography>
+                    </TableCell>
+                    <TableCell sx={{ minWidth: 130 }}>
+                      <ColorLabel name={item.color_nombre} hex={item.color_hex} />
+                    </TableCell>
+                    <TableCell sx={{ minWidth: 140 }}>{identity(item.molde_nombre)}</TableCell>
+                  </>
+                ) : (
+                  <>
+                    <TableCell sx={{ fontWeight: 800, whiteSpace: 'nowrap', overflowWrap: 'anywhere' }}>
+                      {article.codigo || item.articulo_codigo || '—'}
+                    </TableCell>
+                    <TableCell>
+                      <Typography fontWeight={700}>{article.nombre || item.articulo_nombre || '—'}</Typography>
+                    </TableCell>
+                  </>
+                )}
+                {showPieceMetadata ? (
+                  <>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      {item.cantidad_fisica ?? item.fisico ?? '0'} {unit}
+                    </TableCell>
+                    <TableCell align="right">
+                      <Chip size="small" color={number(item.cantidad_libre ?? item.libre) > 0 ? 'success' : 'default'}
+                        label={`${item.cantidad_libre ?? item.libre ?? '0'} ${unit}`} sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }} />
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      {item.cantidad_reservada ?? item.reservado ?? '0'} {unit}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      {item.cantidad_no_disponible ?? item.no_disponible ?? '0'} {unit}
+                    </TableCell>
+                  </>
+                ) : (
+                  <>
+                    <TableCell>
+                      <Chip size="small" variant="outlined" label={String(article.clase || item.clase || '—').replaceAll('_', ' ')} />
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={650}>{location.nombre || item.ubicacion_nombre || '—'}</Typography>
+                      <Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography>
+                    </TableCell>
+                    {[
+                      item.cantidad_fisica ?? item.fisico,
+                      item.cantidad_reservada ?? item.reservado,
+                      item.cantidad_no_disponible ?? item.no_disponible,
+                    ].map((value, index) => (
+                      <TableCell key={`${item.id}-${index}`} align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                        {value ?? '0'} {unit}
+                      </TableCell>
+                    ))}
+                    <TableCell align="right">
+                      <Chip size="small" color={number(item.cantidad_libre ?? item.libre) > 0 ? 'success' : 'default'}
+                        label={`${item.cantidad_libre ?? item.libre ?? '0'} ${unit}`} sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }} />
+                    </TableCell>
+                  </>
+                )}
+                {showPieceMetadata && (
+                  <>
+                    <TableCell><Chip size="small" variant="outlined" label={String(article.clase || item.clase || '—').replaceAll('_', ' ')} /></TableCell>
+                    <TableCell>
+                      <Typography variant="body2" fontWeight={650}>{location.nombre || item.ubicacion_nombre || '—'}</Typography>
+                      <Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography>
+                    </TableCell>
+                  </>
+                )}
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{displayDate(item.updated_at)}</TableCell>
               </TableRow>
             );
           })}
           {!busy && items.length === 0 && (
             <TableRow>
-              <TableCell colSpan={9}>
+              <TableCell colSpan={showPieceMetadata ? 10 : 9}>
                 <Alert severity="info">{emptyMessage}</Alert>
               </TableCell>
             </TableRow>
@@ -206,13 +301,15 @@ export function MovementGrid({
   busy,
   emptyMessage = 'No hay movimientos que coincidan con los filtros.',
   compact = false,
+  ariaLabel = 'Movimientos del Kardex',
+  showPieceMetadata = false,
 }) {
   const narrowViewport = useMediaQuery('(max-width:899px)');
   const compactLayout = compact && narrowViewport;
   if (compactLayout) {
     return (
       <TableContainer sx={{ maxHeight: 560 }}>
-        <Table size="small" aria-label="Movimientos del Kardex" sx={compactTable}>
+        <Table size="small" aria-label={ariaLabel} sx={compactTable}>
           <TableHead>
             <TableRow>
               <TableCell>Movimiento</TableCell>
@@ -234,15 +331,32 @@ export function MovementGrid({
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                       {displayDate(item.created_at)}
                     </Typography>
-                    <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>
-                      {item.articulo_nombre || '—'}
-                    </Typography>
+                    {showPieceMetadata ? (
+                      <>
+                        <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>
+                          Pieza / WIP: {pieceOrWipName(item)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Artículo pieza-color / WIP: {articleName(item)} · Código: {articleCode(item)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Molde: {identity(item.molde_nombre)}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                          Color: <ColorLabel name={item.color_nombre} hex={item.color_hex} />
+                        </Typography>
+                      </>
+                    ) : (
+                      <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>
+                        {item.articulo_nombre || '—'}
+                      </Typography>
+                    )}
                     <Typography
                       variant="caption"
                       color="text.secondary"
                       sx={{ display: 'block', overflowWrap: 'anywhere' }}
                     >
-                      Código: {item.articulo_codigo || '—'} · Ubicación: {item.ubicacion_codigo || '—'}
+                      {showPieceMetadata ? 'Ubicación' : `Código: ${item.articulo_codigo || '—'} · Ubicación`}: {item.ubicacion_codigo || '—'}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -279,9 +393,9 @@ export function MovementGrid({
       <Table
         size="small"
         stickyHeader
-        aria-label="Movimientos del Kardex"
+        aria-label={ariaLabel}
         sx={{
-          minWidth: 980,
+          minWidth: showPieceMetadata ? 1000 : 980,
           '& th': { fontWeight: 800, whiteSpace: 'nowrap' },
           '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' },
           '& tbody tr:hover': { bgcolor: 'primary.50' },
@@ -290,12 +404,25 @@ export function MovementGrid({
         <TableHead>
           <TableRow>
             <TableCell>Fecha</TableCell>
-            <TableCell>Código</TableCell>
-            <TableCell>Artículo</TableCell>
-            <TableCell>Ubicación</TableCell>
-            <TableCell>Tipo</TableCell>
-            <TableCell align="right">Variación</TableCell>
-            <TableCell align="right">Saldo resultante</TableCell>
+            {showPieceMetadata ? (
+              <>
+                <TableCell>Pieza / WIP</TableCell>
+                <TableCell align="right">Variación</TableCell>
+                <TableCell align="right">Saldo resultante</TableCell>
+                <TableCell sx={{ minWidth: 130 }}>Color</TableCell>
+                <TableCell sx={{ minWidth: 140 }}>Molde</TableCell>
+              </>
+            ) : (
+              <>
+                <TableCell>Código</TableCell>
+                <TableCell>Artículo</TableCell>
+                <TableCell>Ubicación</TableCell>
+                <TableCell>Tipo</TableCell>
+                <TableCell align="right">Variación</TableCell>
+                <TableCell align="right">Saldo resultante</TableCell>
+              </>
+            )}
+            {showPieceMetadata && <><TableCell>Ubicación</TableCell><TableCell>Tipo</TableCell></>}
             <TableCell>Motivo</TableCell>
           </TableRow>
         </TableHead>
@@ -303,24 +430,41 @@ export function MovementGrid({
           {items.map((item) => (
             <TableRow key={`${item.unidad || inventoryUnit(item)}-${item.id}`}>
               <TableCell sx={{ whiteSpace: 'nowrap' }}>{displayDate(item.created_at)}</TableCell>
-              <TableCell sx={{ fontWeight: 800 }}>{item.articulo_codigo || '—'}</TableCell>
-              <TableCell>{item.articulo_nombre || '—'}</TableCell>
-              <TableCell>{item.ubicacion_codigo || '—'}</TableCell>
-              <TableCell>
-                <Chip size="small" label={movementType(item.tipo)} />
-              </TableCell>
-              <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {item.cantidad_delta ?? '0'} {item.unidad || 'UN'}
-              </TableCell>
-              <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {item.saldo_fisico_resultante ?? '0'} {item.unidad || 'UN'}
-              </TableCell>
+              {showPieceMetadata ? (
+                <>
+                  <TableCell sx={{ minWidth: 240 }}>
+                    <Typography fontWeight={750}>{pieceOrWipName(item)}</Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                      Artículo: {articleName(item)} · Código: {articleCode(item)}
+                    </Typography>
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{item.cantidad_delta ?? '0'} {item.unidad || 'UN'}</TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{item.saldo_fisico_resultante ?? '0'} {item.unidad || 'UN'}</TableCell>
+                  <TableCell sx={{ minWidth: 130 }}><ColorLabel name={item.color_nombre} hex={item.color_hex} /></TableCell>
+                  <TableCell sx={{ minWidth: 140 }}>{identity(item.molde_nombre)}</TableCell>
+                </>
+              ) : (
+                <>
+                  <TableCell sx={{ fontWeight: 800 }}>{item.articulo_codigo || '—'}</TableCell>
+                  <TableCell>{item.articulo_nombre || '—'}</TableCell>
+                  <TableCell>{item.ubicacion_codigo || '—'}</TableCell>
+                  <TableCell><Chip size="small" label={movementType(item.tipo)} /></TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{item.cantidad_delta ?? '0'} {item.unidad || 'UN'}</TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{item.saldo_fisico_resultante ?? '0'} {item.unidad || 'UN'}</TableCell>
+                </>
+              )}
+              {showPieceMetadata && (
+                <>
+                  <TableCell>{item.ubicacion_codigo || '—'}</TableCell>
+                  <TableCell><Chip size="small" label={movementType(item.tipo)} /></TableCell>
+                </>
+              )}
               <TableCell>{item.motivo || '—'}</TableCell>
             </TableRow>
           ))}
           {!busy && items.length === 0 && (
             <TableRow>
-              <TableCell colSpan={8}>
+              <TableCell colSpan={showPieceMetadata ? 9 : 8}>
                 <Alert severity="info">{emptyMessage}</Alert>
               </TableCell>
             </TableRow>

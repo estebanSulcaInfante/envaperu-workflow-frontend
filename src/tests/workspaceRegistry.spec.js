@@ -35,12 +35,12 @@ describe('US-010N1: registro único del workspace', () => {
     }).find((item) => item.key === 'warehouse');
 
     expect(warehouse?.features.map((item) => item.label)).toEqual([
-      'Kardex y existencias',
-      'Kardex de piezas y WIP',
+      'Inventario de piezas y WIP',
       'Disponibilidad por PT',
       'Conteo C66',
       'Revisión de faltantes',
       'Ficha de manga',
+      'Kardex y existencias',
       'Recibir desde Producción',
       'Salidas y retornos de Armado',
       'Despacho MN-31',
@@ -70,7 +70,7 @@ describe('US-010N1: registro único del workspace', () => {
     }).find((item) => item.key === 'warehouse');
 
     expect(warehouse?.features.map((item) => item.label)).toEqual([
-      'Kardex y existencias', 'Kardex de piezas y WIP', 'Disponibilidad por PT', 'Revisión de faltantes', 'Ficha de manga', 'Transferencias entre ubicaciones',
+      'Inventario de piezas y WIP', 'Disponibilidad por PT', 'Revisión de faltantes', 'Ficha de manga', 'Kardex y existencias', 'Transferencias entre ubicaciones',
     ]);
     expect([...new Set(warehouse?.features.map((item) => item.sectionHeading))]).toEqual([
       'EXISTENCIAS', 'OPERACIONES FÍSICAS',

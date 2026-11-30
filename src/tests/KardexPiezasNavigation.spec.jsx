@@ -43,7 +43,7 @@ const renderAtNarrowViewport = (element) => {
   return result;
 };
 
-describe('Kardex de piezas y WIP: registro y acceso', () => {
+describe('Inventario de piezas y WIP: registro y acceso', () => {
   it('renderiza la fila compacta de saldos', () => {
     renderAtNarrowViewport(<BalanceGrid items={[{ id: 1, articulo: { codigo: 'PZ-ASA-01', nombre: 'Asa' }, unidad: 'KG' }]} busy={false} compact />);
     expect(screen.getByText(/PZ-ASA-01/)).toBeVisible();
@@ -59,11 +59,11 @@ describe('Kardex de piezas y WIP: registro y acceso', () => {
       path: '/almacen/kardex',
       placeholder: expect.objectContaining({
         returnPath: '/almacen/kardex-piezas',
-        returnLabel: 'Abrir Kardex de piezas y WIP',
+        returnLabel: 'Abrir Inventario de piezas y WIP',
       }),
     });
     expect(getFeatureByKey('warehouse.kardexPieces')).toMatchObject({
-      label: 'Kardex de piezas y WIP',
+      label: 'Inventario de piezas y WIP',
       path: '/almacen/kardex-piezas',
       requiredAny: ['INVENTARIO_VER'],
     });
@@ -98,7 +98,7 @@ describe('Kardex de piezas y WIP: registro y acceso', () => {
 
     expect(screen.queryByText('Vista activa')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Kardex y existencias' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Abrir Kardex de piezas y WIP' }))
+    expect(screen.getByRole('link', { name: 'Abrir Inventario de piezas y WIP' }))
       .toHaveAttribute('href', '/almacen/kardex-piezas');
   });
 });
