@@ -1,0 +1,80 @@
+import {
+  Alert, Chip, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography, useMediaQuery,
+} from '@mui/material';
+
+const number = (value) => Number(value || 0);
+const inventoryUnit = (item) => item?.unidad || item?.unidad_inventario || item?.articulo?.unidad_inventario || item?.articulo?.unidad || 'UN';
+const displayDate = (value) => (value ? new Date(value).toLocaleString('es-PE') : '—');
+const movementType = (value) => String(value || '—').replaceAll('_', ' ');
+const compactTable = {
+  width: '100%', minWidth: 0, tableLayout: 'fixed',
+  '& th, & td': { px: 1, verticalAlign: 'top', overflowWrap: 'anywhere' },
+  '& th:first-of-type': { width: '48%' },
+  '& th': { whiteSpace: 'normal' },
+  '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' },
+  '& tbody tr:hover': { bgcolor: 'primary.50' },
+  '& td': { borderColor: 'divider' },
+};
+
+export function BalanceGrid({ items, busy, emptyMessage = 'No hay saldos que coincidan con los filtros.', balanceLabel = 'Físico', compact = false }) {
+  const narrowViewport = useMediaQuery('(max-width:899px)');
+  const compactLayout = compact && narrowViewport;
+  if (compactLayout) {
+    return (
+      <TableContainer sx={{ maxHeight: 560 }}>
+        <Table size="small" aria-label="Saldos del Kardex" sx={compactTable}>
+          <TableHead><TableRow><TableCell>Artículo y ubicación</TableCell><TableCell align="right">{balanceLabel}</TableCell><TableCell align="right">Libre</TableCell></TableRow></TableHead>
+          <TableBody>
+            {items.map((item) => {
+              const article = item.articulo || {};
+              const location = item.ubicacion || {};
+              const unit = inventoryUnit(item);
+              const physical = item.cantidad_fisica ?? item.fisico ?? '0';
+              const reserved = item.cantidad_reservada ?? item.reservado ?? '0';
+              const unavailable = item.cantidad_no_disponible ?? item.no_disponible ?? '0';
+              const free = item.cantidad_libre ?? item.libre ?? '0';
+              return <TableRow key={item.id}>
+                <TableCell>
+                  <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>{article.nombre || item.articulo_nombre || '—'}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>Código: {article.codigo || item.articulo_codigo || '—'}</Typography>
+                  <Typography variant="body2" fontWeight={650} sx={{ mt: .5, overflowWrap: 'anywhere' }}>{location.nombre || item.ubicacion_nombre || '—'} · {location.codigo || item.ubicacion_codigo || '—'}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: .25 }}>Reservado: {reserved} {unit} · No disponible: {unavailable} {unit}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Actualizado: {displayDate(item.updated_at)}</Typography>
+                </TableCell>
+                <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{physical} {unit}</TableCell>
+                <TableCell align="right"><Chip size="small" color={number(free) > 0 ? 'success' : 'default'} label={`${free} ${unit}`} sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }} /></TableCell>
+              </TableRow>;
+            })}
+            {!busy && items.length === 0 && <TableRow><TableCell colSpan={3}><Alert severity="info">{emptyMessage}</Alert></TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    );
+  }
+
+  return <TableContainer sx={{ maxHeight: 560 }}><Table size="small" stickyHeader aria-label="Saldos del Kardex" sx={{ minWidth: 1050, '& th': { fontWeight: 800, whiteSpace: 'nowrap' }, '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' }, '& tbody tr:hover': { bgcolor: 'primary.50' }, '& td': { borderColor: 'divider' } }}>
+    <TableHead><TableRow><TableCell>Código</TableCell><TableCell>Artículo</TableCell><TableCell>Clase</TableCell><TableCell>Ubicación</TableCell><TableCell align="right">{balanceLabel}</TableCell><TableCell align="right">Reservado</TableCell><TableCell align="right">No disponible</TableCell><TableCell align="right">Libre</TableCell><TableCell>Actualizado</TableCell></TableRow></TableHead>
+    <TableBody>{items.map((item) => {
+      const article = item.articulo || {};
+      const location = item.ubicacion || {};
+      const unit = inventoryUnit(item);
+      return <TableRow key={item.id}><TableCell sx={{ fontWeight: 800, whiteSpace: 'nowrap', overflowWrap: 'anywhere' }}>{article.codigo || item.articulo_codigo || '—'}</TableCell><TableCell><Typography fontWeight={700}>{article.nombre || item.articulo_nombre || '—'}</Typography></TableCell><TableCell><Chip size="small" variant="outlined" label={String(article.clase || item.clase || '—').replaceAll('_', ' ')} /></TableCell><TableCell><Typography variant="body2" fontWeight={650}>{location.nombre || item.ubicacion_nombre || '—'}</Typography><Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography></TableCell>{[item.cantidad_fisica ?? item.fisico, item.cantidad_reservada ?? item.reservado, item.cantidad_no_disponible ?? item.no_disponible].map((value, index) => <TableCell key={`${item.id}-${index}`} align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value ?? '0'} {unit}</TableCell>)}<TableCell align="right"><Chip size="small" color={number(item.cantidad_libre ?? item.libre) > 0 ? 'success' : 'default'} label={`${item.cantidad_libre ?? item.libre ?? '0'} ${unit}`} sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }} /></TableCell><TableCell sx={{ whiteSpace: 'nowrap' }}>{displayDate(item.updated_at)}</TableCell></TableRow>;
+    })}{!busy && items.length === 0 && <TableRow><TableCell colSpan={9}><Alert severity="info">{emptyMessage}</Alert></TableCell></TableRow>}</TableBody>
+  </Table></TableContainer>;
+}
+
+export function MovementGrid({ items, busy, emptyMessage = 'No hay movimientos que coincidan con los filtros.', compact = false }) {
+  const narrowViewport = useMediaQuery('(max-width:899px)');
+  const compactLayout = compact && narrowViewport;
+  if (compactLayout) {
+    return <TableContainer sx={{ maxHeight: 560 }}><Table size="small" aria-label="Movimientos del Kardex" sx={compactTable}>
+      <TableHead><TableRow><TableCell>Movimiento</TableCell><TableCell align="right">Variación</TableCell><TableCell align="right">Saldo</TableCell></TableRow></TableHead>
+      <TableBody>{items.map((item) => { const unit = item.unidad || inventoryUnit(item); return <TableRow key={`${unit}-${item.id}`}><TableCell><Chip size="small" label={movementType(item.tipo)} sx={{ mb: .25, maxWidth: '100%' }} /><Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{displayDate(item.created_at)}</Typography><Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>{item.articulo_nombre || '—'}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>Código: {item.articulo_codigo || '—'} · Ubicación: {item.ubicacion_codigo || '—'}</Typography><Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>Motivo: {item.motivo || '—'}</Typography></TableCell><TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{item.cantidad_delta ?? '0'} {unit}</TableCell><TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{item.saldo_fisico_resultante ?? '0'} {unit}</TableCell></TableRow>; })}{!busy && items.length === 0 && <TableRow><TableCell colSpan={3}><Alert severity="info">{emptyMessage}</Alert></TableCell></TableRow>}</TableBody>
+    </Table></TableContainer>;
+  }
+
+  return <TableContainer sx={{ maxHeight: 560 }}><Table size="small" stickyHeader aria-label="Movimientos del Kardex" sx={{ minWidth: 980, '& th': { fontWeight: 800, whiteSpace: 'nowrap' }, '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' }, '& tbody tr:hover': { bgcolor: 'primary.50' } }}>
+    <TableHead><TableRow><TableCell>Fecha</TableCell><TableCell>Código</TableCell><TableCell>Artículo</TableCell><TableCell>Ubicación</TableCell><TableCell>Tipo</TableCell><TableCell align="right">Variación</TableCell><TableCell align="right">Saldo resultante</TableCell><TableCell>Motivo</TableCell></TableRow></TableHead>
+    <TableBody>{items.map((item) => <TableRow key={`${item.unidad || inventoryUnit(item)}-${item.id}`}><TableCell sx={{ whiteSpace: 'nowrap' }}>{displayDate(item.created_at)}</TableCell><TableCell sx={{ fontWeight: 800 }}>{item.articulo_codigo || '—'}</TableCell><TableCell>{item.articulo_nombre || '—'}</TableCell><TableCell>{item.ubicacion_codigo || '—'}</TableCell><TableCell><Chip size="small" label={movementType(item.tipo)} /></TableCell><TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{item.cantidad_delta ?? '0'} {item.unidad || 'UN'}</TableCell><TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{item.saldo_fisico_resultante ?? '0'} {item.unidad || 'UN'}</TableCell><TableCell>{item.motivo || '—'}</TableCell></TableRow>)}{!busy && items.length === 0 && <TableRow><TableCell colSpan={8}><Alert severity="info">{emptyMessage}</Alert></TableCell></TableRow>}</TableBody>
+  </Table></TableContainer>;
+}
