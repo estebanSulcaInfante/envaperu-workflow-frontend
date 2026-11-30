@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DirectKgBatchWithdrawals from '../components/DirectKgBatchWithdrawals';
 
-const api = vi.hoisted(() => ({ resolve: vi.fn(), create: vi.fn(), workers: vi.fn() }));
+const api = vi.hoisted(() => ({ resolve: vi.fn(), batch: vi.fn(), create: vi.fn(), workers: vi.fn() }));
 const actor = vi.hoisted(() => ({ id: 7 }));
 
 vi.mock('../context/ScmActorContext', () => ({
@@ -10,6 +10,7 @@ vi.mock('../context/ScmActorContext', () => ({
 }));
 vi.mock('../services/scmKgCustodyApi', () => ({
   resolveKgOutgoingUnit: api.resolve,
+  validarSalidaLoteKg: api.batch,
   crearRetiroArmadoKgLote: api.create,
   obtenerOperacionRetiroArmadoKgLote: vi.fn(),
 }));
@@ -46,6 +47,12 @@ describe('direct KG batch queue persistence integration', () => {
     actor.id = 7;
     vi.resetAllMocks();
     api.workers.mockResolvedValue([{ id: 9, nombre_corto: 'Almacenera', activo: true }]);
+    api.batch.mockImplementation(async (codes) => ({
+      items: await Promise.all(codes.map(async (code) => {
+        const result = await api.resolve(code);
+        return { ok: true, unit: result?.unit || result };
+      })),
+    }));
     api.create.mockResolvedValue({ operation_id: 'not-used', cantidad_unidades: 0, total_kg: '0', retiros: [] });
   });
 

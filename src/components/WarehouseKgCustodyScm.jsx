@@ -27,6 +27,11 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
   const [notice, setNotice] = useOperationMessage('warehouse-kg-custody-success', { severity: 'success', operation: 'warehouse-kg-custody' });
   const [parts, setParts] = useState([]);
   const [pending, setPending] = useState(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const historyRequest = useRef(null);
+  const historyVisible = useRef(false);
   const inFlight = useRef(false);
   const codeRef = useRef(null);
   const activeActor = useRef(actorId);
@@ -34,18 +39,43 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
   const storageKey = `scm-kg-custody-intent:${actorId}`;
 
   const load = useCallback(async () => {
+    if (historyRequest.current) return;
+    const request = Symbol();
+    historyRequest.current = request;
+    setHistoryLoading(true);
     const requestedActor = actorId;
-    const withdrawals = await listKgWithdrawals();
-    if (activeActor.current !== requestedActor) return;
-    setRows(withdrawals.items || []);
+    try {
+      const withdrawals = await listKgWithdrawals();
+      if (activeActor.current !== requestedActor || historyRequest.current !== request) return;
+      setRows(withdrawals.items || []);
+      setHistoryLoaded(true);
+    } catch (error) {
+      if (activeActor.current === requestedActor && historyRequest.current === request) throw error;
+    } finally {
+      if (historyRequest.current === request) {
+        historyRequest.current = null;
+        setHistoryLoading(false);
+      }
+    }
   }, [actorId]);
 
   useEffect(() => {
     setContext(null); setParts([]); setError(''); setNotice(''); setCode('');
+    historyRequest.current = null;
+    historyVisible.current = false;
+    setRows([]); setHistoryOpen(false); setHistoryLoaded(false); setHistoryLoading(false);
     try { setPending(JSON.parse(sessionStorage.getItem(storageKey) || 'null')); }
     catch { setPending(null); }
-    load().catch((e) => setError(mensajeErrorScm(e, 'No se pudo consultar la custodia KG.')));
   }, [load, setError, setNotice, storageKey]);
+
+  const toggleHistory = (event) => {
+    const open = event.currentTarget.open;
+    historyVisible.current = open;
+    setHistoryOpen(open);
+    if (open && !historyLoaded) {
+      load().catch((e) => setError(mensajeErrorScm(e, 'No se pudo consultar la custodia KG.')));
+    }
+  };
 
   const resolve = async (value = code) => {
     if (inFlight.current || pending || !value.trim()) return;
@@ -80,7 +110,10 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
       setPending(null); setContext(null); setNotice(intent.success);
       setParts(result.division?.partes || []);
       try {
-        await load();
+        setHistoryLoaded(false);
+        historyRequest.current = null;
+        setHistoryLoading(false);
+        if (historyVisible.current) await load();
         if (!result.division && intent.code) {
           const refreshed = await resolveKgUnit(intent.code);
           if (activeActor.current === requestedActor) {
@@ -125,7 +158,7 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
   }, [rows]);
   return <Stack spacing={2} aria-label="Custodia de piezas en kg">
     <DirectKgBatchWithdrawals readOnly={readOnly} />
-    <details>
+    <details open={historyOpen} onToggle={toggleHistory}>
       <summary>Retornos, divisiones y configuración de custodia</summary>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
         Herramientas de retorno, división de remanentes y configuración verificada de lectura permanecen disponibles aquí.
@@ -138,7 +171,7 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
           <Button variant="contained" startIcon={<QrCodeScannerIcon />} onClick={() => codeRef.current?.focus()} disabled={locked}>
             Escanear QR
           </Button>
-          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => load().catch((e) => setError(mensajeErrorScm(e, 'No se pudo consultar la custodia KG.')))} disabled={locked}>
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => load().catch((e) => setError(mensajeErrorScm(e, 'No se pudo consultar la custodia KG.')))} disabled={locked || historyLoading}>
             Actualizar
           </Button>
         </Stack>
@@ -150,7 +183,8 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
     {pending && <Alert severity="warning" action={<Button disabled={busy || readOnly} onClick={() => execute(null, null, null, true)}>Recuperar operación</Button>}>
       Hay una solicitud sin resultado confirmado. Conserve esta identidad y recupere la misma operación antes de continuar.
     </Alert>}
-    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+    {historyLoading && <Typography role="status">Cargando historial…</Typography>}
+    {historyLoaded && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
       {[
         ['Junto a Armado', `${summary.alongsideCount} · ${formatKg(summary.alongsideAssembly)}`, 'info'],
         ['Retornado', formatKg(summary.returned), 'success'],
@@ -162,7 +196,7 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
           <Typography variant="h6" fontWeight={850}>{value}</Typography>
         </Paper>
       ))}
-    </Stack>
+    </Stack>}
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack component="form" spacing={2} onSubmit={(e) => { e.preventDefault(); resolve(); }}>
         <TextField inputRef={codeRef} label="QR o código de pieza / parte" value={code} disabled={locked} onChange={(e) => { setCode(e.target.value); setContext(null); }} />
@@ -219,7 +253,7 @@ export default function WarehouseKgCustodyScm({ readOnly = false }) {
         {parts.map(({ unidad: part }) => <Button key={part.id} disabled={locked} onClick={() => resolve(part.codigo)}>{part.codigo} · {part.intencion} · {part.kg_verificados ?? 'sin pesar'}</Button>)}
       </Stack>}
     </Paper>
-    <Stack direction="row" justifyContent="space-between"><Typography variant="h6" fontWeight={850}>Custodia de piezas y WIP</Typography><Typography variant="body2" color="text.secondary">{rows.length} retiro(s) consultado(s)</Typography></Stack>
+    <Stack direction="row" justifyContent="space-between"><Typography variant="h6" fontWeight={850}>Custodia de piezas y WIP</Typography>{historyLoaded && <Typography variant="body2" color="text.secondary">{rows.length} retiro(s) consultado(s)</Typography>}</Stack>
     <TableContainer component={Paper} variant="outlined"><Table size="small"><TableHead><TableRow>
       <TableCell>Retiro / fecha</TableCell><TableCell>Entregado kg</TableCell><TableCell>Retornado kg</TableCell><TableCell>Repesado por recibir kg</TableCell><TableCell>Sin verificar / clasificar kg</TableCell>
     </TableRow></TableHead><TableBody>{rows.map((row) => <TableRow key={row.id}>

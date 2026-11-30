@@ -26,6 +26,21 @@ beforeEach(() => {
 });
 
 describe('Custodia KG', () => {
+  it('no duplica la carga del historial al cerrar y reabrir mientras sigue pendiente', async () => {
+    let resolveHistory;
+    mocks.list.mockReturnValueOnce(new Promise((resolve) => { resolveHistory = resolve; }));
+    render(<WarehouseKgCustodyScm />);
+    expect(mocks.list).not.toHaveBeenCalled();
+    const summary = screen.getByText('Retornos, divisiones y configuración de custodia');
+    fireEvent.click(summary);
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+    fireEvent.click(summary);
+    fireEvent.click(summary);
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    resolveHistory({ items: [] });
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+  });
+
   it('prepara el retorno posterior de una parte retenida sin inventar su peso', async () => {
     mocks.resolve.mockResolvedValue({ unit: { ...unit, estado_logistico: 'PENDIENTE_VERIFICACION', estado: 'ACTIVA', intencion: 'PERMANECE', kg_verificados: null } });
     render(<WarehouseKgCustodyScm />);

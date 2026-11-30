@@ -35,7 +35,7 @@ const ELIGIBLE_STATES = new Set([
 ]);
 const ELIGIBLE_QUALITY = new Set(['LIBERADA', 'SIN_CONTROL']);
 const SCAN_QUEUE_LIMIT = 32;
-const REVALIDATION_CHUNK_SIZE = 8;
+const BATCH_VALIDATION_LIMIT = 500;
 
 const emptyDraft = { context: 'ARMADO', reason: '', holderId: '', holderName: '', documentType: '', documentId: '' };
 const asWorkerName = (worker) => worker.nombre_corto || worker.nombre || [worker.nombres, worker.apellidos].filter(Boolean).join(' ') || `Trabajador ${worker.id}`;
@@ -148,7 +148,7 @@ const normalizeRestoredCandidateStatus = (candidate) => {
 
 const isAlreadyWithdrawn = (unit, error) => {
   const status = unitState(unit).toUpperCase();
-  const code = String(error?.response?.data?.error?.code || error?.response?.data?.code || '').toUpperCase();
+  const code = String(error?.response?.data?.error?.code || error?.response?.data?.code || error?.code || '').toUpperCase();
   return status === 'RETIRADA_ARMADO' || code.includes('ALREADY_WITHDRAWN') || code.includes('ALREADY_RETIRED');
 };
 
@@ -156,6 +156,34 @@ const chunkItems = (items, size) => {
   const chunks = [];
   for (let index = 0; index < items.length; index += size) chunks.push(items.slice(index, index + size));
   return chunks;
+};
+
+class MalformedBatchValidationError extends Error {
+  constructor(message = 'La respuesta de validación por lote no es válida.') {
+    super(message);
+    this.name = 'MalformedBatchValidationError';
+    this.isMalformedBatchValidation = true;
+  }
+}
+
+const normalizeBatchValidationResponse = (payload, codes) => {
+  if (!payload || !Array.isArray(payload.items) || payload.items.length !== codes.length) {
+    throw new MalformedBatchValidationError();
+  }
+  return payload.items.map((item, index) => {
+    if (!item || typeof item !== 'object' || typeof item.ok !== 'boolean') {
+      throw new MalformedBatchValidationError();
+    }
+    if (item.ok) {
+      const unit = item.unit || item.unidad;
+      if (!unit || typeof unit !== 'object' || unit.id == null) throw new MalformedBatchValidationError();
+      return { ok: true, unit };
+    }
+    if (!item.error || typeof item.error !== 'object' || !String(item.error.code || '').trim() || !String(item.error.message || '').trim()) {
+      throw new MalformedBatchValidationError();
+    }
+    return { ok: false, error: item.error, code: codes[index] };
+  });
 };
 
 const reviewFingerprint = (draft, candidates) => JSON.stringify({
@@ -559,8 +587,10 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       safePlayFeedback('rejected');
       const persistedMessage = isRawQrPayload(value) ? publicMessage : message;
       const transient = isTransientNetworkError(requestError);
-      if (candidatesRef.current.some((candidate) => candidate.code === value && candidate.status === (transient ? 'needs_revalidation' : 'conflict'))) return;
-      const nextCandidates = [...candidatesRef.current, { code: value, scanId: readId, status: transient ? 'needs_revalidation' : 'conflict', error: persistedMessage, unit: resolvedUnit }];
+      const withdrawn = isAlreadyWithdrawn(resolvedUnit, requestError);
+      const candidateStatus = withdrawn ? 'withdrawn' : transient ? 'needs_revalidation' : 'conflict';
+      if (candidatesRef.current.some((candidate) => candidate.code === value && candidate.status === candidateStatus)) return;
+      const nextCandidates = [...candidatesRef.current, { code: value, scanId: readId, status: candidateStatus, error: persistedMessage, unit: resolvedUnit }];
       if (!persistDraft(draft, nextCandidates, scanReadsRef.current)) {
         markReadStorageFailure(readId);
         return;
@@ -679,80 +709,140 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     ...(draft.documentId.trim() ? { documento_destino_id: draft.documentId.trim() } : {}),
   });
 
-  const revalidateCandidates = useCallback(async ({ automatic = false, onlyPending = false, retryConflicts = false, targetCode = '' } = {}) => {
+  const revalidateCandidates = useCallback(async ({ automatic = false, targetCode = '' } = {}) => {
     if (revalidationInFlightRef.current || scanWorkerRef.current) return null;
     revalidationInFlightRef.current = true;
     setRevalidating(true);
     setBusy(true);
     const requestedActor = actorId;
     const requestedGeneration = sessionGenerationRef.current;
-    const checked = [];
+    const currentCandidates = candidatesRef.current;
+    const targetIndexes = currentCandidates
+      .map((candidate, index) => ({ candidate, index }))
+      .filter(({ candidate }) => {
+        if (candidate.status === 'withdrawn') return false;
+        if (targetCode) return candidate.code === targetCode;
+        return candidate.status !== 'conflict';
+      });
+    const updates = new Map();
+    const nextReadsById = new Map();
+    const markRead = (candidate, status, patch = {}) => {
+      if (candidate.scanId) nextReadsById.set(candidate.scanId, { status, ...patch });
+    };
+    const failAll = (message, status = 'needs_revalidation') => {
+      targetIndexes.forEach(({ candidate, index }) => {
+        updates.set(index, { ...candidate, status, error: publicScanError(candidate.code, message, candidate.unit) });
+        markRead(candidate, 'conflict', { error: message, unit: candidate.unit });
+      });
+    };
     try {
-      // Keep the network work bounded while retaining FIFO GETs. There is no
-      // bulk endpoint and, critically, this path never creates a withdrawal.
-      for (const chunk of chunkItems(candidates, REVALIDATION_CHUNK_SIZE)) {
-        for (const candidate of chunk) {
-          if (targetCode && candidate.code !== targetCode) {
-            checked.push(candidate);
-            continue;
+      if (!targetIndexes.length) return currentCandidates;
+      if (targetCode) {
+        const { candidate, index } = targetIndexes[0];
+        let currentUnit = candidate.unit;
+        try {
+          const result = await kgApi.resolveKgOutgoingUnit(candidate.code);
+          if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) throw new Error('La identidad activa cambió.');
+          currentUnit = result?.unit || result?.unidad || result;
+          if (candidate.unit?.id && (String(currentUnit?.id) !== String(candidate.unit.id)
+            || unitVersion(currentUnit) !== unitVersion(candidate.unit))) {
+            throw new Error(`${candidateLabel(candidate)} cambió mientras se revisaba. Retíralo y escanéalo de nuevo.`);
           }
-          if ((candidate.status === 'conflict' && (!retryConflicts || (targetCode && candidate.code !== targetCode))) || candidate.status === 'withdrawn') {
-            checked.push(candidate);
-            continue;
-          }
-          if (onlyPending && candidate.status === 'ready') {
-            checked.push(candidate);
-            continue;
-          }
-          let currentUnit = candidate.unit;
+          const eligibilityError = outgoingEligibilityError(currentUnit, candidateLabel(candidate));
+          if (eligibilityError) throw new Error(eligibilityError);
+          updates.set(index, { ...candidate, unit: currentUnit, status: 'ready', error: '' });
+          markRead(candidate, 'accepted', { unit: currentUnit, error: '' });
+        } catch (candidateError) {
+          const status = isAlreadyWithdrawn(currentUnit, candidateError) ? 'withdrawn' : isTransientNetworkError(candidateError) ? 'needs_revalidation' : 'conflict';
+          const displayUnit = status === 'withdrawn' ? (currentUnit || candidate.unit) : candidate.unit;
+          const failed = { ...candidate, unit: displayUnit, status, error: publicScanError(candidate.code, conciseRequestError(candidateError, 'No se pudo revalidar.'), displayUnit) };
+          updates.set(index, failed);
+          markRead(candidate, 'conflict', { unit: displayUnit, error: failed.error });
+          if (status !== 'needs_revalidation') safePlayFeedback('rejected');
+        }
+      } else {
+        // Validate a draft in chunks so a very large restored draft never
+        // loses rows and the API's 500-code contract is respected.
+        for (const chunk of chunkItems(targetIndexes, BATCH_VALIDATION_LIMIT)) {
+          const codes = chunk.map(({ candidate }) => candidate.code);
+          let results;
           try {
-            const result = await kgApi.resolveKgOutgoingUnit(candidate.code);
-            if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) throw new Error('La identidad activa cambió.');
-            currentUnit = result?.unit || result?.unidad || result;
-            if (candidate.unit?.id && (String(currentUnit?.id) !== String(candidate.unit.id)
+            results = normalizeBatchValidationResponse(await kgApi.validarSalidaLoteKg(codes), codes);
+          } catch (batchError) {
+            const message = batchError?.isMalformedBatchValidation
+              ? 'La respuesta de validación está incompleta. No se enviará la salida; reintenta la validación.'
+              : conciseRequestError(batchError, 'No se pudo validar todo el lote. Revisa la conexión y reintenta.');
+            failAll(message, 'needs_revalidation');
+            break;
+          }
+          chunk.forEach(({ candidate, index }, resultIndex) => {
+            const validation = results[resultIndex];
+            if (!validation.ok) {
+              const message = String(validation.error.message || 'No se pudo validar la manga.');
+              const status = isAlreadyWithdrawn(candidate.unit, validation.error) ? 'withdrawn' : 'conflict';
+              const failed = { ...candidate, status, error: publicScanError(candidate.code, message, candidate.unit) };
+              updates.set(index, failed);
+              markRead(candidate, 'conflict', { unit: candidate.unit, error: failed.error });
+              safePlayFeedback('rejected');
+              return;
+            }
+            const currentUnit = validation.unit;
+            if ((!candidate.unit?.id || String(currentUnit.id) === String(candidate.unit.id)) && isAlreadyWithdrawn(currentUnit)) {
+              const error = outgoingEligibilityError(currentUnit, candidateLabel(candidate));
+              updates.set(index, { ...candidate, unit: currentUnit, status: 'withdrawn', error });
+              markRead(candidate, 'conflict', { unit: currentUnit, error });
+              safePlayFeedback('rejected');
+              return;
+            }
+            if (candidate.unit?.id && (String(currentUnit.id) !== String(candidate.unit.id)
               || unitVersion(currentUnit) !== unitVersion(candidate.unit))) {
-              throw new Error(`${candidateLabel(candidate)} cambió mientras se revisaba. Retíralo y escanéalo de nuevo.`);
+              const failed = { ...candidate, status: 'conflict', error: publicScanError(candidate.code, `${candidateLabel(candidate)} cambió mientras se revisaba. Retíralo y escanéalo de nuevo.`, candidate.unit) };
+              updates.set(index, failed);
+              markRead(candidate, 'conflict', { unit: candidate.unit, error: failed.error });
+              safePlayFeedback('rejected');
+              return;
             }
             const eligibilityError = outgoingEligibilityError(currentUnit, candidateLabel(candidate));
-            if (eligibilityError) throw new Error(eligibilityError);
-            if (!ELIGIBLE_STATES.has(unitState(currentUnit))) {
-              throw new Error(`${candidateLabel(candidate)} ya no está disponible para salida.`);
+            if (eligibilityError) {
+              const failed = { ...candidate, status: 'conflict', error: publicScanError(candidate.code, eligibilityError, currentUnit) };
+              updates.set(index, failed);
+              markRead(candidate, 'conflict', { unit: currentUnit, error: failed.error });
+              safePlayFeedback('rejected');
+              return;
             }
-            if (unitKg(currentUnit) == null) throw new Error(`${candidateLabel(candidate)} no tiene KG verificados.`);
-            if (currentUnit.estado_calidad && !ELIGIBLE_QUALITY.has(currentUnit.estado_calidad)) {
-              throw new Error(`${candidateLabel(candidate)} no está liberada para salida.`);
-            }
-            const canonicalDuplicate = checked.find((item) => (
-              item.status === 'ready' && String(item.unit?.id) === String(currentUnit.id)
-            ));
-            if (canonicalDuplicate) {
-              if (candidate.scanId) removeScanRead(candidate.scanId);
-              continue;
-            }
-            checked.push({ ...candidate, unit: currentUnit, status: 'ready', error: '' });
-            if (candidate.scanId) patchScanRead(candidate.scanId, { status: 'accepted', unit: currentUnit, error: '' });
-          } catch (candidateError) {
-            if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) throw candidateError;
-            const status = isAlreadyWithdrawn(currentUnit, candidateError)
-              ? 'withdrawn'
-              : isTransientNetworkError(candidateError) ? 'needs_revalidation' : 'conflict';
-            const displayUnit = status === 'withdrawn' ? (currentUnit || candidate.unit) : candidate.unit;
-            const failed = {
-              ...candidate,
-              unit: displayUnit,
-              status,
-              error: publicScanError(candidate.code, conciseRequestError(candidateError, 'No se pudo revalidar.'), displayUnit),
-            };
-            checked.push(failed);
-            if (status !== 'needs_revalidation') safePlayFeedback('rejected');
-            if (candidate.scanId) patchScanRead(candidate.scanId, { status: 'conflict', unit: displayUnit, error: failed.error });
-          }
+            updates.set(index, { ...candidate, unit: currentUnit, status: 'ready', error: '' });
+            markRead(candidate, 'accepted', { unit: currentUnit, error: '' });
+          });
         }
       }
       if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return null;
+      const seenUnits = new Set();
+      const aliasReads = new Set();
+      const checked = currentCandidates.map((candidate, index) => updates.get(index) || candidate).filter((candidate) => {
+        if (candidate.status !== 'ready') return true;
+        const unitId = String(candidate.unit.id);
+        if (seenUnits.has(unitId)) {
+          if (candidate.scanId) aliasReads.add(candidate.scanId);
+          return false;
+        }
+        seenUnits.add(unitId);
+        return true;
+      });
+      const nextReads = scanReadsRef.current.filter((read) => !aliasReads.has(read.id)).map((read) => {
+        const patch = nextReadsById.get(read.id);
+        return patch ? { ...read, ...patch } : read;
+      });
       candidatesRef.current = checked;
+      scanReadsRef.current = nextReads;
       setCandidates(checked);
-      persistDraft(draft, checked, scanReadsRef.current);
+      setScanReads(nextReads);
+      // One checkpoint for the complete response avoids 88 writes while the
+      // rows are updated together.
+      if (!persistDraft(draft, checked, nextReads)) {
+        setReviewing(false);
+        setReviewSnapshot(null);
+        return null;
+      }
       if (checked.some((candidate) => candidate.status === 'needs_revalidation')) {
         setNotice(automatic
           ? 'No se pudo completar la revalidación por conectividad. Puedes reintentar; la salida sigue sin enviarse.'
@@ -764,7 +854,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       setRevalidating(false);
       if (!confirmLockRef.current) setBusy(false);
     }
-  }, [actorId, candidates, draft, patchScanRead, persistDraft, removeScanRead, safePlayFeedback, setNotice]);
+  }, [actorId, draft, persistDraft, safePlayFeedback, setNotice]);
 
   useEffect(() => {
     if (!revalidationTrigger || revalidating || !candidates.some((candidate) => candidate.status === 'needs_revalidation')) return;
@@ -903,27 +993,38 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
         return;
       }
     }
-    const checked = await revalidateCandidates({ onlyPending: !reviewing }).catch((requestError) => {
-      if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return null;
-      setError(requestError.message || 'La selección cambió. Revisa la lista antes de confirmar.');
-      setCandidates((current) => {
-        const next = current.map((candidate) => ({
-          ...candidate,
-          status: candidate.unit ? (isAlreadyWithdrawn(candidate.unit, requestError) ? 'withdrawn' : 'conflict') : candidate.status,
-          error: candidate.unit ? requestError.message : candidate.error,
-        }));
-        persistDraft(draft, next);
-        return next;
+    // Opening the review is a local presentation step. Scanned rows were
+    // already resolved with their individual GET; the single batch read is
+    // reserved for the explicit final confirmation.
+    let checked = candidatesRef.current;
+    if (reviewing) {
+      checked = await revalidateCandidates().catch((requestError) => {
+        if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return null;
+        setError(requestError.message || 'La selección cambió. Revisa la lista antes de confirmar.');
+        setCandidates((current) => {
+          const next = current.map((candidate) => ({
+            ...candidate,
+            status: candidate.unit ? (isAlreadyWithdrawn(candidate.unit, requestError) ? 'withdrawn' : 'conflict') : candidate.status,
+            error: candidate.unit ? requestError.message : candidate.error,
+          }));
+          persistDraft(draft, next);
+          return next;
+        });
+        return null;
       });
-      return null;
-    });
+    }
     if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return;
-    if (!checked?.length || checked.length !== candidates.length) return;
+    if (!checked?.length) return;
+    if (checked.length !== candidates.length) {
+      setReviewing(false);
+      setReviewSnapshot(null);
+      setNotice('Dos etiquetas corresponden a la misma manga. Revisa el lote actualizado.');
+      return;
+    }
     if (checked.some((candidate) => candidate.status !== 'ready')) {
       setReviewing(false);
       setReviewSnapshot(null);
       setCandidates(checked);
-      persistDraft(draft, checked, scanReadsRef.current);
       setError('Retira o resuelve los candidatos bloqueados antes de confirmar.');
       requestAnimationFrame(() => codeRef.current?.focus());
       return;
@@ -983,15 +1084,12 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
   const contextIncomplete = !draft.reason.trim() || !draft.holderId;
   const displayRows = useMemo(() => {
     const rows = [];
-    const seen = new Set();
-    const identityKey = (candidate, read) => {
-      const unitId = candidate?.unit?.id || read?.unit?.id;
-      return unitId != null ? `unit:${unitId}` : `code:${candidate?.code || read?.code || ''}`;
-    };
-    const pushRow = (candidate, read) => {
-      const key = identityKey(candidate, read);
-      if (seen.has(key)) return;
-      seen.add(key);
+    const seenReads = new Set();
+    const pushRow = (candidate, read, candidateIndex = -1) => {
+      // A stored candidate may lack a scanId after recovery from an older client.
+      const key = candidate?.scanId || read?.id || (candidate ? `candidate:${candidateIndex}` : `read:${read?.id || ''}`);
+      if (seenReads.has(key)) return;
+      seenReads.add(key);
       const loading = read && (read.status === 'waiting' || read.status === 'validating');
       rows.push({
         candidate,
@@ -1003,11 +1101,11 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
         error: candidate?.error || read?.error || '',
       });
     };
-    scanReads.forEach((read) => pushRow(
-      candidates.find((candidate) => candidate.scanId === read.id || candidate.code === read.code),
-      read,
-    ));
-    candidates.forEach((candidate) => pushRow(candidate, null));
+    scanReads.forEach((read) => {
+      const candidateIndex = candidates.findIndex((candidate) => candidate.scanId === read.id || candidate.code === read.code);
+      pushRow(candidateIndex >= 0 ? candidates[candidateIndex] : null, read, candidateIndex);
+    });
+    candidates.forEach((candidate, index) => pushRow(candidate, null, index));
     return rows;
   }, [candidates, scanReads]);
 
@@ -1046,7 +1144,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       {pending && <Alert severity="warning" action={<Button sx={{ minWidth: 44, minHeight: 44 }} startIcon={<RestoreIcon />} onClick={() => sendPending(pending, true)} disabled={busy}>Recuperar</Button>}>
         Hay una solicitud sin resultado confirmado. Puedes reintentar la misma salida desde aquí.
       </Alert>}
-      {revalidating && <Alert severity="info" role="status">Revalidando selección en segundo plano. Es una tarea del sistema; no se enviará la salida hasta completar todos los GET.</Alert>}
+      {revalidating && <Alert severity="info" role="status">Verificando la disponibilidad de las mangas del lote… La salida no se enviará hasta resolver todas las lecturas.</Alert>}
       {reviewing && reviewSnapshot && <Paper ref={reviewSummaryRef} tabIndex={-1} component="section" role="region" aria-label="Resumen de salida" variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, borderColor: 'primary.main', backgroundColor: 'primary.50' }}>
         <Stack spacing={1.25}>
           <Typography variant="h6" fontWeight={800}>Revisa la salida antes de confirmar</Typography>
@@ -1148,7 +1246,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
             const canRetry = row.status !== 'withdrawn' && unitState(row.unit) !== 'RETIRADA_ARMADO'
               && (row.status === 'conflict' || row.status === 'needs_revalidation' || (row.read && row.status === 'waiting' && row.error));
             const retry = canRetry
-              ? <Button size="small" sx={{ minWidth: 44, minHeight: 40, px: 0.75 }} disabled={readOnly || busy || confirming || !!pending || !!complete} onClick={() => row.read ? retryScanRead(row.read) : void revalidateCandidates({ onlyPending: true, retryConflicts: true, targetCode: row.code })} aria-label={`Reintentar ${actionLabel}`}>Reintentar</Button>
+              ? <Button size="small" sx={{ minWidth: 44, minHeight: 40, px: 0.75 }} disabled={readOnly || busy || confirming || !!pending || !!complete} onClick={() => row.read ? retryScanRead(row.read) : void revalidateCandidates({ targetCode: row.code })} aria-label={`Reintentar ${actionLabel}`}>Reintentar</Button>
               : null;
             const onRemove = row.candidate ? () => removeCandidate(row.candidate) : () => removeReadCandidate(row.read);
             return <Box component="li" role="listitem" key={row.key} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr) auto 44px', md: 'minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, .9fr) minmax(0, .6fr) minmax(0, .95fr) 48px' }, gap: { xs: 0.4, md: 1.5 }, alignItems: 'center', px: { xs: 1.5, md: 2.25 }, py: { xs: 1.25, md: 1.5 }, borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>

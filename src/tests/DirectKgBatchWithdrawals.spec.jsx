@@ -6,6 +6,7 @@ import { ThemeProvider, createTheme } from '@mui/material';
 
 const api = vi.hoisted(() => ({
   resolve: vi.fn(),
+  batch: vi.fn(),
   create: vi.fn(),
   recover: vi.fn(),
   workers: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock('../context/ScmActorContext', () => ({ useScmActor: () => ({ actorId: ac
 vi.mock('../services/scmKgCustodyApi', () => ({
   resolveKgUnit: api.resolve,
   resolveKgOutgoingUnit: api.resolve,
+  validarSalidaLoteKg: api.batch,
   crearRetiroArmadoKgLote: api.create,
   obtenerOperacionRetiroArmadoKgLote: api.recover,
 }));
@@ -59,6 +61,12 @@ beforeEach(() => {
   audio.play.mockReturnValue(true);
   api.workers.mockResolvedValue([{ id: 9, nombre_corto: 'Almacenera', activo: true }]);
   api.resolve.mockImplementation(async (code) => ({ unit: unit(code, code) }));
+  api.batch.mockImplementation(async (codes) => ({
+    items: await Promise.all(codes.map(async (code) => {
+      const result = await api.resolve(code);
+      return { ok: true, unit: result?.unit || result };
+    })),
+  }));
   api.create.mockResolvedValue({ operation_id: 'op-1', cantidad_unidades: 1, total_kg: '12.500', retiros: [] });
 });
 
@@ -699,6 +707,8 @@ describe('salida directa KG a Armado', () => {
     await waitFor(() => expect(confirmButton()).toBeEnabled());
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Quota'); });
     fireEvent.click(confirmButton());
+    await screen.findByRole('button', { name: 'Confirmar salida a Armado' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar salida a Armado' }));
     await screen.findByTestId('storage-error-inline');
     expect(screen.getByTestId('storage-error-inline')).toHaveTextContent(/confirmación permanece bloqueada/i);
     expect(confirmButton()).toBeDisabled();
@@ -893,9 +903,12 @@ describe('salida directa KG a Armado', () => {
         { code: 'QR-OFFLINE-B', unit: null, status: 'needs_revalidation', error: 'Network Error' },
       ] }));
     const canonical = unit('canonical-offline', 'QR-CANONICAL');
-    api.resolve.mockResolvedValue({ unit: canonical });
+    api.batch.mockResolvedValue({ items: [
+      { ok: true, unit: canonical },
+      { ok: true, unit: canonical },
+    ] });
     render(<DirectKgBatchWithdrawals />);
-    await waitFor(() => expect(api.resolve).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.batch).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(JSON.parse(localStorage.getItem(draftKey)).candidates).toHaveLength(1));
     expect(JSON.parse(localStorage.getItem(draftKey)).candidates[0].unit.id).toBe('canonical-offline');
     const selectionList = screen.getByRole('list', { name: 'Mangas del lote' });
