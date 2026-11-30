@@ -3,9 +3,7 @@ import {
   Alert,
   Box,
   Button,
-  Chip,
   CircularProgress,
-  Divider,
   FormControl,
   InputLabel,
   MenuItem,
@@ -26,6 +24,7 @@ import { mensajeErrorScm } from '../services/scmEngineeringApi';
 import * as kgApi from '../services/scmKgCustodyApi';
 import { activateScanAudio, getScanAudioStatus, playScanFeedback, subscribeScanAudio } from '../services/scmScanAudio';
 import { API_BASE_URL } from '../services/api';
+import { createDirectKgBatchPersistence } from '../utils/directKgBatchPersistence';
 
 const PREPARE_CAPABILITY = 'PICKING_PREPARAR';
 const DISPATCH_CAPABILITY = 'PICKING_DESPACHAR';
@@ -186,35 +185,6 @@ const isCompletedOperation = (payload) => (
   && payload.total_kg !== undefined
 );
 
-const parseStorage = (key) => {
-  try {
-    const value = globalThis.localStorage?.getItem(key);
-    return value ? JSON.parse(value) : null;
-  } catch {
-    return null;
-  }
-};
-
-function storageWrite(key, value) {
-  try {
-    if (!globalThis.localStorage) return false;
-    const serialized = JSON.stringify(value);
-    globalThis.localStorage.setItem(key, serialized);
-    return globalThis.localStorage.getItem(key) === serialized;
-  } catch {
-    return false;
-  }
-}
-
-function storageRemove(key) {
-  try {
-    globalThis.localStorage?.removeItem(key);
-  } catch {
-    // A failed cleanup does not make a completed operation unsafe. The next
-    // visit can still use the immutable pending record to recover it.
-  }
-}
-
 const normalizeWorkers = (payload) => (payload?.items || payload || [])
   .filter((worker) => worker?.activo !== false && worker?.id != null);
 
@@ -273,15 +243,26 @@ const ColorDot = ({ colorName, colorHex, transparent, hasHex }) => (
 );
 
 const ProgressChip = ({ label }) => (
-  <Chip
-    size="small"
-    color="info"
-    icon={<CircularProgress size={14} thickness={5} color="inherit" disableShrink aria-hidden="true" />}
-    label={label}
-    role="status"
-    aria-live="polite"
-  />
+  <Stack direction="row" spacing={0.75} alignItems="center" role="status" aria-live="polite" sx={{ color: 'text.secondary', fontSize: '0.8125rem', fontWeight: 650 }}>
+    <CircularProgress size={14} thickness={5} color="inherit" disableShrink aria-hidden="true" />
+    <span>{label}</span>
+  </Stack>
 );
+
+const RowStatus = ({ status, error, retry, label, withdrawn = false }) => {
+  if (status === 'waiting' && !error) return <ProgressChip label="En espera" />;
+  if (status === 'validating' && !error) return <ProgressChip label="Validando" />;
+  if (status === 'ready') return <Typography role="status" aria-live="polite" sx={{ color: 'success.dark', fontSize: '0.8125rem', fontWeight: 700 }}>Lista para enviar</Typography>;
+  if (status === 'withdrawn' || withdrawn) return <Typography role="status" aria-live="polite" sx={{ color: 'error.dark', fontSize: '0.8125rem', fontWeight: 700 }}>Ya salió a Armado</Typography>;
+  return <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" role="status" aria-live="polite">
+    <Typography sx={{ color: 'error.dark', fontSize: '0.8125rem', fontWeight: 650, overflowWrap: 'anywhere' }}>{(() => {
+      const message = conciseStoredError(error || 'No se pudo validar la manga.');
+      const prefix = `${label || ''}:`;
+      return label && message.toLocaleLowerCase().startsWith(prefix.toLocaleLowerCase()) ? message.slice(prefix.length).trim() : message;
+    })()}</Typography>
+    {retry}
+  </Stack>;
+};
 
 /**
  * Outgoing direct batch flow. Scanning only resolves identities and builds a
@@ -304,6 +285,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
   const [confirming, setConfirming] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [reviewSnapshot, setReviewSnapshot] = useState(null);
+  const [contextOpen, setContextOpen] = useState(true);
   const [revalidating, setRevalidating] = useState(false);
   const [revalidationTrigger, setRevalidationTrigger] = useState(0);
   const [audioStatus, setAudioStatus] = useState('unavailable');
@@ -323,9 +305,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
   const revalidationInFlightRef = useRef(false);
   const reviewSummaryRef = useRef(null);
 
-  const namespace = useMemo(() => `scm-kg-direct-batch:${API_BASE_URL}:${String(actorId)}`, [actorId]);
-  const draftKey = `${namespace}:draft`;
-  const pendingKey = `${namespace}:pending`;
+  const persistence = useMemo(() => createDirectKgBatchPersistence({ apiBaseUrl: API_BASE_URL, actorId }), [actorId]);
   const hasCapabilities = !readOnly && can(PREPARE_CAPABILITY) && can(DISPATCH_CAPABILITY);
 
   const safePlayFeedback = useCallback((kind) => {
@@ -366,13 +346,29 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     scanReadsRef.current = [];
     scanPendingCodesRef.current = new Set();
     setScanReads([]);
-    const savedDraft = parseStorage(draftKey);
-    const savedPending = parseStorage(pendingKey);
-    const restoredCandidates = (savedDraft?.candidates || []).map((candidate) => ({
+    const { draft: savedDraft, pending: savedPending } = persistence.hydrate();
+    const savedCandidates = (savedDraft?.candidates || []).map((candidate) => ({
       ...candidate,
       status: normalizeRestoredCandidateStatus(candidate),
     }));
+    const existingCodes = new Set(savedCandidates.map((candidate) => String(candidate.code || '')));
+    const restoredReads = (savedDraft?.pendingReads || [])
+      .filter((read) => (read.status === 'waiting' || read.status === 'validating') && !existingCodes.has(String(read.code || '')))
+      .map((read) => ({
+        code: read.code,
+        unit: read.unit || null,
+        status: 'needs_revalidation',
+        error: read.error || 'Lectura pendiente de validación.',
+      }));
+    const restoredCandidates = [...savedCandidates, ...restoredReads];
+    // Pending reads become revalidation candidates. Do not restore their scan
+    // IDs: the next physical read must be free to start again at scan-1.
+    scanReadsRef.current = [];
+    scanPendingCodesRef.current = new Set();
+    setScanReads([]);
+    candidatesRef.current = restoredCandidates;
     setDraft({ ...emptyDraft, ...savedDraft });
+    setContextOpen(!savedDraft?.reason?.trim() || !savedDraft?.holderId);
     setCandidates(restoredCandidates);
     setRevalidationTrigger(!savedPending && restoredCandidates.some((candidate) => candidate.status === 'needs_revalidation') ? 1 : 0);
     setCode('');
@@ -384,7 +380,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     setPending(savedPending);
     setReviewing(false);
     setReviewSnapshot(null);
-  }, [actorId, draftKey, pendingKey, setError, setNotice]);
+  }, [actorId, persistence, setError, setNotice]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -409,25 +405,14 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     });
   }, [reviewing]);
 
-  const persistDraft = useCallback((nextDraft, nextCandidates) => {
-    const payload = {
-      ...nextDraft,
-      candidates: nextCandidates.map((candidate) => ({
-        code: candidate.code,
-        unit: candidate.unit,
-        status: candidate.status,
-        error: candidate.error,
-        resolvedAt: candidate.resolvedAt,
-      })),
-      savedAt: new Date().toISOString(),
-    };
-    if (!storageWrite(draftKey, payload)) {
+  const persistDraft = useCallback((nextDraft, nextCandidates, nextReads) => {
+    if (!persistence.writeDraft(nextDraft, nextCandidates, nextReads)) {
       setStorageError('No se pudo guardar el borrador local. Libera espacio o habilita almacenamiento antes de confirmar.');
       return false;
     }
     setStorageError('');
     return true;
-  }, [draftKey, setStorageError]);
+  }, [persistence, setStorageError]);
 
   const updateDraft = (patch) => {
     setDraft((current) => {
@@ -485,13 +470,29 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     const next = scanReadsRef.current.map((read) => (read.id === readId ? { ...read, ...patch } : read));
     scanReadsRef.current = next;
     setScanReads(next);
-  }, []);
+    persistDraft(draft, candidatesRef.current, next);
+  }, [draft, persistDraft]);
+
+  const markReadStorageFailure = useCallback((readId) => {
+    const message = 'No se pudo guardar esta lectura. Se conserva para reintentar cuando haya espacio disponible.';
+    const next = scanReadsRef.current.map((read) => (read.id === readId
+      // Keep it waiting in the journal: serializeReads intentionally drops
+      // terminal rows, while this read must survive a later successful
+      // checkpoint until the operator retries or removes it.
+      ? { ...read, status: 'waiting', error: message }
+      : read));
+    scanReadsRef.current = next;
+    setScanReads(next);
+    setError(message);
+    setNotice(message, { severity: 'warning', persistent: true });
+  }, [setError, setNotice]);
 
   const removeScanRead = useCallback((readId) => {
     const next = scanReadsRef.current.filter((read) => read.id !== readId);
     scanReadsRef.current = next;
     setScanReads(next);
-  }, []);
+    persistDraft(draft, candidatesRef.current, next);
+  }, [draft, persistDraft]);
 
   const clearScanReads = useCallback(() => {
     scanReadsRef.current = [];
@@ -531,21 +532,22 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
         removeScanRead(readId);
         return;
       }
-      setCandidates((current) => {
-        if (current.some((candidate) => String(candidate.unit?.id) === String(unit.id))) {
-          return current;
-        }
-        const next = [...current, {
-          code: value,
-          unit,
-          scanId: readId,
-          status: 'ready',
-          resolvedAt: new Date().toISOString(),
-        }];
-        persistDraft(draft, next);
-        candidatesRef.current = next;
-        return next;
-      });
+      const nextCandidates = [...candidatesRef.current, {
+        code: value,
+        unit,
+        scanId: readId,
+        status: 'ready',
+        resolvedAt: new Date().toISOString(),
+      }];
+      // Durable candidate + validating journal first. If storage rejects the
+      // write, the previous journal (including this code) remains intact and
+      // no terminal accepted state is reflected in memory.
+      if (!persistDraft(draft, nextCandidates, scanReadsRef.current)) {
+        markReadStorageFailure(readId);
+        return;
+      }
+      candidatesRef.current = nextCandidates;
+      setCandidates(nextCandidates);
       patchScanRead(readId, { status: 'accepted', unit });
       safePlayFeedback('accepted');
       setError('');
@@ -557,18 +559,20 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       safePlayFeedback('rejected');
       const persistedMessage = isRawQrPayload(value) ? publicMessage : message;
       const transient = isTransientNetworkError(requestError);
+      if (candidatesRef.current.some((candidate) => candidate.code === value && candidate.status === (transient ? 'needs_revalidation' : 'conflict'))) return;
+      const nextCandidates = [...candidatesRef.current, { code: value, scanId: readId, status: transient ? 'needs_revalidation' : 'conflict', error: persistedMessage, unit: resolvedUnit }];
+      if (!persistDraft(draft, nextCandidates, scanReadsRef.current)) {
+        markReadStorageFailure(readId);
+        return;
+      }
+      candidatesRef.current = nextCandidates;
+      setCandidates(nextCandidates);
       patchScanRead(readId, { status: 'conflict', error: persistedMessage, unit: resolvedUnit });
-      setCandidates((current) => {
-        if (current.some((candidate) => candidate.code === value && candidate.status === (transient ? 'needs_revalidation' : 'conflict'))) return current;
-        const next = [...current, { code: value, scanId: readId, status: transient ? 'needs_revalidation' : 'conflict', error: persistedMessage, unit: resolvedUnit }];
-        persistDraft(draft, next);
-        return next;
-      });
     }
-  }, [actorId, draft, patchScanRead, persistDraft, removeScanRead, safePlayFeedback, setNotice, setError]);
+  }, [actorId, draft, markReadStorageFailure, patchScanRead, persistDraft, removeScanRead, safePlayFeedback, setNotice, setError]);
 
   const runScanQueue = useCallback(async () => {
-    if (scanWorkerRef.current) return;
+    if (scanWorkerRef.current || revalidationInFlightRef.current) return;
     scanWorkerRef.current = true;
     setBusy(true);
     const generation = queueGenerationRef.current;
@@ -588,6 +592,10 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     }
   }, [patchScanRead, resolveCode]);
 
+  useEffect(() => {
+    if (!revalidating && scanQueueRef.current.length && !scanWorkerRef.current) runScanQueue();
+  }, [revalidating, runScanQueue]);
+
   const enqueueScan = (rawCode) => {
     const value = rawCode.trim();
     if (!value || pending || complete || confirming || confirmLockRef.current) return;
@@ -595,8 +603,8 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     if (duplicateRead) {
       const existingRead = scanReadsRef.current.find((read) => read.code === value);
       if (existingRead?.status === 'conflict') {
-        setError(`${scanLabel(value)} ya tiene un error pendiente. Usa Reintentar o Retirar.`);
-        setNotice('');
+        setNotice(`${scanLabel(value)} ya tiene un error pendiente. Usa Reintentar o Retirar.`, { severity: 'warning' });
+        setError('');
       } else if (existingRead?.status === 'accepted') {
         setNotice(`${scanLabel(value)} ya está aceptada.`);
         setError('');
@@ -624,6 +632,11 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     }
     const read = { id: `scan-${++scanReadSeqRef.current}`, code: value, status: 'waiting' };
     const nextReads = [...scanReadsRef.current, read];
+    if (!persistDraft(draft, candidatesRef.current, nextReads)) {
+      setCode(value);
+      requestAnimationFrame(() => codeRef.current?.focus());
+      return;
+    }
     scanReadsRef.current = nextReads;
     setScanReads(nextReads);
     scanPendingCodesRef.current.add(value);
@@ -666,8 +679,8 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     ...(draft.documentId.trim() ? { documento_destino_id: draft.documentId.trim() } : {}),
   });
 
-  const revalidateCandidates = useCallback(async ({ automatic = false, onlyPending = false } = {}) => {
-    if (revalidationInFlightRef.current) return null;
+  const revalidateCandidates = useCallback(async ({ automatic = false, onlyPending = false, retryConflicts = false, targetCode = '' } = {}) => {
+    if (revalidationInFlightRef.current || scanWorkerRef.current) return null;
     revalidationInFlightRef.current = true;
     setRevalidating(true);
     setBusy(true);
@@ -679,7 +692,11 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       // bulk endpoint and, critically, this path never creates a withdrawal.
       for (const chunk of chunkItems(candidates, REVALIDATION_CHUNK_SIZE)) {
         for (const candidate of chunk) {
-          if (candidate.status === 'conflict' || candidate.status === 'withdrawn') {
+          if (targetCode && candidate.code !== targetCode) {
+            checked.push(candidate);
+            continue;
+          }
+          if ((candidate.status === 'conflict' && (!retryConflicts || (targetCode && candidate.code !== targetCode))) || candidate.status === 'withdrawn') {
             checked.push(candidate);
             continue;
           }
@@ -735,7 +752,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return null;
       candidatesRef.current = checked;
       setCandidates(checked);
-      persistDraft(draft, checked);
+      persistDraft(draft, checked, scanReadsRef.current);
       if (checked.some((candidate) => candidate.status === 'needs_revalidation')) {
         setNotice(automatic
           ? 'No se pudo completar la revalidación por conectividad. Puedes reintentar; la salida sigue sin enviarse.'
@@ -794,13 +811,13 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
           if (!isCompletedOperation(recovered)) {
             throw new Error('La operación recuperada aún no está completa. Conserva la misma solicitud.');
           }
-          storageRemove(pendingKey);
+          persistence.removePending();
           setPending(null);
           setComplete(recovered);
           safePlayFeedback('confirmed');
           setCandidates([]);
           clearScanReads();
-          storageRemove(draftKey);
+          persistence.removeDraft();
           setNotice('');
           return;
         } catch (recoveryError) {
@@ -814,23 +831,23 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       const response = await kgApi.crearRetiroArmadoKgLote(intent.body, intent.key);
       if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return;
       if (!isCompletedOperation(response)) throw new Error('La respuesta no confirma la salida completa. Conserva la misma solicitud.');
-      storageRemove(pendingKey);
+      persistence.removePending();
       setPending(null);
       setComplete(response);
       safePlayFeedback('confirmed');
       setCandidates([]);
       clearScanReads();
-      storageRemove(draftKey);
+      persistence.removeDraft();
       setNotice('');
     } catch (requestError) {
       if (activeActorRef.current !== requestedActor || sessionGenerationRef.current !== requestedGeneration) return;
       const operationId = requestError?.response?.data?.operation_id;
       const nextIntent = operationId ? { ...intent, operation_id: operationId } : intent;
-      if (storageWrite(pendingKey, nextIntent)) setPending(nextIntent);
+      if (persistence.writePending(nextIntent)) setPending(nextIntent);
       else setStorageError('No se pudo conservar la solicitud pendiente. No se puede continuar sin recuperación local.');
       setError(mensajeErrorScm(requestError, 'No se confirmó la salida. Conserve la misma solicitud y recupérela.'));
       if (isDefinitive4xx(requestError) && !recoveryLookup && !isUncertainOperationError(requestError)) {
-        storageRemove(pendingKey);
+        persistence.removePending();
         setPending(null);
       }
     } finally {
@@ -906,7 +923,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
       setReviewing(false);
       setReviewSnapshot(null);
       setCandidates(checked);
-      persistDraft(draft, checked);
+      persistDraft(draft, checked, scanReadsRef.current);
       setError('Retira o resuelve los candidatos bloqueados antes de confirmar.');
       requestAnimationFrame(() => codeRef.current?.focus());
       return;
@@ -940,7 +957,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     const body = buildBody(checked);
     const key = crypto.randomUUID();
     const intent = { key, operation_id: key, body, actorId, createdAt: new Date().toISOString() };
-    if (!storageWrite(pendingKey, intent)) {
+    if (!persistence.writePending(intent)) {
       setStorageError('No se pudo guardar la solicitud pendiente. La salida está bloqueada hasta recuperar almacenamiento local.');
       return;
     }
@@ -962,13 +979,38 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
   const hasWithdrawn = candidates.some((candidate) => candidate.status === 'withdrawn');
   const hasNeedsRevalidation = candidates.some((candidate) => candidate.status === 'needs_revalidation');
   const pendingScanCount = scanReads.filter((read) => read.status === 'waiting' || read.status === 'validating').length;
-  const acceptedScanCount = scanReads.filter((read) => read.status === 'accepted').length;
-  const rejectedScanCount = scanReads.filter((read) => read.status === 'conflict'
-    && !candidates.some((candidate) => candidate.scanId === read.id && candidate.status === 'needs_revalidation')).length;
-  const conflictCount = candidates.filter((candidate) => candidate.status === 'conflict').length;
-  const withdrawnCount = candidates.filter((candidate) => candidate.status === 'withdrawn').length;
   const needsRevalidationCount = candidates.filter((candidate) => candidate.status === 'needs_revalidation').length;
-  const displayedCandidates = candidates.filter((candidate) => !candidate.scanId);
+  const contextIncomplete = !draft.reason.trim() || !draft.holderId;
+  const displayRows = useMemo(() => {
+    const rows = [];
+    const seen = new Set();
+    const identityKey = (candidate, read) => {
+      const unitId = candidate?.unit?.id || read?.unit?.id;
+      return unitId != null ? `unit:${unitId}` : `code:${candidate?.code || read?.code || ''}`;
+    };
+    const pushRow = (candidate, read) => {
+      const key = identityKey(candidate, read);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const loading = read && (read.status === 'waiting' || read.status === 'validating');
+      rows.push({
+        candidate,
+        read,
+        key,
+        status: loading ? read.status : candidate?.status || read?.status || 'conflict',
+        code: candidate?.code || read?.code || '',
+        unit: candidate?.unit || read?.unit || null,
+        error: candidate?.error || read?.error || '',
+      });
+    };
+    scanReads.forEach((read) => pushRow(
+      candidates.find((candidate) => candidate.scanId === read.id || candidate.code === read.code),
+      read,
+    ));
+    candidates.forEach((candidate) => pushRow(candidate, null));
+    return rows;
+  }, [candidates, scanReads]);
+
   const startNew = () => {
     setComplete(null);
     setPending(null);
@@ -981,15 +1023,16 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     setError('');
     setNotice('');
     setStorageError('');
-    storageRemove(draftKey);
+    setContextOpen(true);
+    persistence.removeDraft();
     requestAnimationFrame(() => codeRef.current?.focus());
   };
 
-  return <Paper variant="outlined" sx={{ p: { xs: 2, md: 2.5 } }} aria-label="Salida directa de KG a Armado">
-    <Stack spacing={2}>
+  return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2, md: 3 }, borderRadius: { xs: 1.5, md: 2 } }} aria-label="Salida directa de KG a Armado">
+    <Stack spacing={{ xs: 1.5, md: 2 }}>
       <Box>
-        <Typography variant="h5" fontWeight={850}>Salida directa a Armado</Typography>
-        <Typography color="text.secondary">Elige el destino una vez, escanea cada manga y confirma la salida del lote.</Typography>
+        <Typography variant="h5" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>Salida directa a Armado</Typography>
+        <Typography color="text.secondary" sx={{ mt: 0.35 }}>Escanea cada manga, revisa el lote y confirma la salida.</Typography>
       </Box>
       {!hasCapabilities && <Alert severity="warning">Para confirmar se necesitan PICKING_PREPARAR y PICKING_DESPACHAR. Puedes revisar la selección mientras se habilitan ambas capacidades.</Alert>}
       {storageError && (
@@ -997,20 +1040,19 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
           {storageError} La confirmación permanece bloqueada hasta recuperar el almacenamiento local.
         </Alert>
       )}
-      {error && <>{feedbackFallback_error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}</>}
+      {error && <>{feedbackFallback_error && !displayRows.some((row) => row.status === 'conflict' || row.status === 'needs_revalidation') && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}</>}
       {notice && <>{feedbackFallback_notice && <Alert severity={noticeSeverity} onClose={() => setNotice('')}>{notice}</Alert>}</>}
       {complete && <Alert severity="success" action={<Button sx={{ minWidth: 44, minHeight: 44 }} onClick={startNew} disabled={readOnly}>Nueva salida</Button>}>Salida <strong>{complete.operation_id}</strong> confirmada: {complete.cantidad_unidades ?? complete.retiros?.length ?? 0} unidad(es), {complete.total_kg ?? '-'} KG.</Alert>}
       {pending && <Alert severity="warning" action={<Button sx={{ minWidth: 44, minHeight: 44 }} startIcon={<RestoreIcon />} onClick={() => sendPending(pending, true)} disabled={busy}>Recuperar</Button>}>
         Hay una solicitud sin resultado confirmado. Puedes reintentar la misma salida desde aquí.
       </Alert>}
       {revalidating && <Alert severity="info" role="status">Revalidando selección en segundo plano. Es una tarea del sistema; no se enviará la salida hasta completar todos los GET.</Alert>}
-      {reviewing && reviewSnapshot && <Paper ref={reviewSummaryRef} tabIndex={-1} component="section" role="region" aria-label="Resumen de salida" variant="outlined" sx={{ p: 1.5 }}>
+      {reviewing && reviewSnapshot && <Paper ref={reviewSummaryRef} tabIndex={-1} component="section" role="region" aria-label="Resumen de salida" variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, borderColor: 'primary.main', backgroundColor: 'primary.50' }}>
         <Stack spacing={1.25}>
-          <Typography variant="h6">Revisa la salida</Typography>
+          <Typography variant="h6" fontWeight={800}>Revisa la salida antes de confirmar</Typography>
           <Typography variant="body1" fontWeight={750}>Total: {reviewSnapshot.candidates.reduce((sum, item) => sum + item.kg, 0).toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG</Typography>
           <Typography variant="body2"><strong>Destinatario:</strong> {draft.holderName || `Tenedor seleccionado #${draft.holderId}`}</Typography>
           <Typography variant="body2"><strong>Motivo:</strong> {draft.reason}</Typography>
-          <Typography variant="subtitle2">Mangas ({reviewSnapshot.candidates.length})</Typography>
           <Stack component="ul" role="list" aria-label="Mangas del resumen" tabIndex={0} spacing={0.5} sx={{ m: 0, pl: 2, maxHeight: 240, overflowY: 'auto', pr: 1 }}>
             {reviewSnapshot.candidates.map((item) => <Typography component="li" key={`${item.id}-${item.version}`} variant="body2">{item.label} · {item.kg.toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG</Typography>)}
           </Stack>
@@ -1020,52 +1062,62 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
           </Stack>
         </Stack>
       </Paper>}
-      {!revalidating && hasNeedsRevalidation && <Alert severity="warning" role="status" action={<Button sx={{ minWidth: 44, minHeight: 44 }} onClick={() => void revalidateCandidates()} disabled={busy || !!pending || !!complete}>Reintentar validación</Button>}>
+      {!revalidating && hasNeedsRevalidation && candidates.some((candidate) => !candidate.scanId) && <Alert severity="warning" role="status" action={<Button sx={{ minWidth: 44, minHeight: 44 }} onClick={() => void revalidateCandidates()} disabled={busy || !!pending || !!complete}>Reintentar validación</Button>}>
         {needsRevalidationCount} manga(s) necesitan revalidación. Las mangas siguen en la selección; se revisarán al recuperar la conexión. La salida permanece bloqueada y no se envía parcialmente.
-      </Alert>}
-      {hasWithdrawn && <Alert severity="error" role="alert">
-        {withdrawnCount === 1 ? '1 manga ya salió a Armado.' : `${withdrawnCount} mangas ya salieron a Armado.`} Usa “Quitar del lote” en las mangas que ya salieron; esa acción no mueve stock.
       </Alert>}
       {audioStatus === 'suspended' && <Alert severity="warning" role="status" action={<Button sx={{ minWidth: 44, minHeight: 44 }} onClick={() => activateAudio()}>Activar y probar sonido</Button>}>El sonido de lectura está suspendido. Puedes activarlo para recibir feedback.</Alert>}
       {audioStatus === 'unavailable' && <Alert severity="info" role="status">Sonido no disponible; puedes continuar con feedback visual.</Alert>}
       {audioStatus === 'error' && <Alert severity="warning" role="status" action={<Button sx={{ minWidth: 44, minHeight: 44 }} onClick={() => activateAudio()}>Activar y probar sonido</Button>}>{audioError || 'No se pudo reproducir el feedback sonoro.'}</Alert>}
 
       <Box sx={{ display: reviewing ? 'none' : 'block' }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
-        <FormControl fullWidth>
-          <InputLabel id="direct-kg-context-label">Destino operativo</InputLabel>
-          <Select labelId="direct-kg-context-label" label="Destino operativo" value={draft.context} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ context: event.target.value })}>
-            <MenuItem value="ARMADO">Armado</MenuItem>
-          </Select>
-        </FormControl>
-        <FormControl fullWidth>
-          <InputLabel id="direct-kg-holder-label">Quién recibe en Armado</InputLabel>
-          <Select labelId="direct-kg-holder-label" label="Quién recibe en Armado" value={draft.holderId} disabled={readOnly || busy || reviewing || !!pending || !!complete || loadingWorkers} onOpen={loadWorkers} onChange={(event) => {
-            const worker = workers.find((item) => String(item.id) === String(event.target.value));
-            updateDraft({ holderId: event.target.value, holderName: worker ? asWorkerName(worker) : draft.holderName });
-          }}>
-            {draft.holderId && !workers.some((worker) => String(worker.id) === String(draft.holderId)) && <MenuItem value={draft.holderId}>{draft.holderName || `Tenedor seleccionado #${draft.holderId}`}</MenuItem>}
-            {workers.map((worker) => <MenuItem key={worker.id} value={worker.id}>{asWorkerName(worker)}</MenuItem>)}
-          </Select>
-        </FormControl>
-        <TextField fullWidth label="Motivo operativo" value={draft.reason} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ reason: event.target.value })} />
-      </Stack>
-      <details>
-        <summary>Agregar documento destino (opcional)</summary>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ mt: 1.5 }}>
-          <TextField fullWidth label="Documento destino (tipo)" value={draft.documentType} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ documentType: event.target.value })} />
-          <TextField fullWidth label="Documento destino (ID)" value={draft.documentId} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ documentId: event.target.value })} />
-        </Stack>
-      </details>
+      <Box component="details" open={contextOpen || contextIncomplete} onToggle={(event) => setContextOpen(event.currentTarget.open)} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, mb: { xs: 1.5, md: 2 }, '& > summary': { cursor: 'pointer', listStyle: 'none', p: { xs: 1.25, md: 1.75 }, '&::-webkit-details-marker': { display: 'none' } } }}>
+        <summary>
+          <Stack direction="row" spacing={{ xs: 1.25, sm: 3 }} alignItems="center" sx={{ pr: 1, minWidth: 0 }}>
+            <Box sx={{ minWidth: 0, flex: '0 1 120px' }}><Typography variant="caption" color="text.secondary" noWrap>Destino operativo</Typography><Typography fontWeight={750} noWrap>Armado</Typography></Box>
+            <Box sx={{ minWidth: 0, flex: '1 1 170px' }}><Typography variant="caption" color="text.secondary" noWrap>Quién recibe</Typography><Typography fontWeight={750} noWrap>{draft.holderName || 'Selecciona un tenedor'}</Typography></Box>
+            <Box sx={{ minWidth: 0, flex: '1 1 160px', display: { xs: 'none', sm: 'block' } }}><Typography variant="caption" color="text.secondary" noWrap>Motivo operativo</Typography><Typography fontWeight={750} noWrap>{draft.reason || 'Pendiente'}</Typography></Box>
+            <Typography sx={{ ml: 'auto', flex: '0 0 auto', color: 'primary.main', fontWeight: 700 }}>{contextIncomplete ? 'Completar' : 'Editar'}</Typography>
+          </Stack>
+        </summary>
+        <Box sx={{ borderTop: '1px solid', borderColor: 'divider', p: { xs: 1.25, md: 1.75 } }}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+            <FormControl fullWidth>
+              <InputLabel id="direct-kg-context-label">Destino operativo</InputLabel>
+              <Select labelId="direct-kg-context-label" label="Destino operativo" value={draft.context} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ context: event.target.value })}>
+                <MenuItem value="ARMADO">Armado</MenuItem>
+              </Select>
+            </FormControl>
+            <FormControl fullWidth>
+              <InputLabel id="direct-kg-holder-label">Quién recibe en Armado</InputLabel>
+              <Select labelId="direct-kg-holder-label" label="Quién recibe en Armado" value={draft.holderId} disabled={readOnly || busy || reviewing || !!pending || !!complete || loadingWorkers} onOpen={loadWorkers} onChange={(event) => {
+                const worker = workers.find((item) => String(item.id) === String(event.target.value));
+                updateDraft({ holderId: event.target.value, holderName: worker ? asWorkerName(worker) : draft.holderName });
+              }}>
+                {draft.holderId && !workers.some((worker) => String(worker.id) === String(draft.holderId)) && <MenuItem value={draft.holderId}>{draft.holderName || `Tenedor seleccionado #${draft.holderId}`}</MenuItem>}
+                {workers.map((worker) => <MenuItem key={worker.id} value={worker.id}>{asWorkerName(worker)}</MenuItem>)}
+              </Select>
+            </FormControl>
+            <TextField fullWidth label="Motivo operativo" value={draft.reason} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ reason: event.target.value })} />
+          </Stack>
+          <details>
+            <summary style={{ cursor: 'pointer', marginTop: 14 }}>Agregar documento destino (opcional)</summary>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mt: 1.5 }}>
+              <TextField fullWidth label="Documento destino (tipo)" value={draft.documentType} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ documentType: event.target.value })} />
+              <TextField fullWidth label="Documento destino (ID)" value={draft.documentId} disabled={readOnly || busy || reviewing || !!pending || !!complete} onChange={(event) => updateDraft({ documentId: event.target.value })} />
+            </Stack>
+          </details>
+        </Box>
+      </Box>
 
-      <Divider />
-      <Stack component="form" direction={{ xs: 'column', sm: 'row' }} spacing={1.5} onSubmit={(event) => { event.preventDefault(); enqueueScan(code); }}>
+      <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: { xs: 1.5, md: 2 }, borderRadius: 1.5 }}>
+      <Stack component="form" direction="row" spacing={1} alignItems="flex-start" onSubmit={(event) => { event.preventDefault(); enqueueScan(code); }}>
         <TextField
           inputRef={codeRef}
           fullWidth
+          sx={{ minWidth: 0, flex: 1 }}
           autoFocus
           label="Escanear etiqueta de manga"
-          helperText="Presiona Enter para agregar; el escaneo no cambia stock."
+          helperText="Pulsa Enter para agregar. El stock cambia al confirmar la salida."
           value={code}
           disabled={readOnly || reviewing || confirming || revalidating || !!pending || !!complete}
           onChange={(event) => setCode(event.target.value)}
@@ -1077,89 +1129,48 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
             }
           }}
         />
-        <Button type="submit" variant="outlined" startIcon={<QrCodeScannerIcon />} sx={{ minWidth: 44, minHeight: 44 }} disabled={readOnly || reviewing || confirming || revalidating || !!pending || !!complete || !code.trim()}>Agregar manga</Button>
+        <Button type="submit" variant="outlined" startIcon={<QrCodeScannerIcon />} sx={{ minWidth: { xs: 44, sm: 130 }, minHeight: 44, px: { xs: 1, sm: 1.5 }, '& .MuiButton-startIcon': { mr: { xs: 0.25, sm: 0.75 } } }} disabled={readOnly || reviewing || confirming || revalidating || !!pending || !!complete || !code.trim()}><Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Agregar manga</Box><Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }} aria-hidden="true">+</Box><Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Agregar manga</Box></Button>
       </Stack>
+      </Paper>
 
-      {scanReads.length > 0 && <Stack component="ul" role="list" aria-label="Lecturas pendientes" spacing={1} sx={{ p: 0, m: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: '1fr', '@media (min-width:600px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
-        {scanReads.map((read) => <Paper component="li" role="listitem" key={read.id} variant="outlined" sx={{ p: 1.25, minWidth: 0 }}>
-          {read.status === 'waiting' && <Stack direction="row" justifyContent="space-between" flexWrap="wrap" sx={{ minWidth: 0 }}><Typography sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{scanLabel(read.code)}</Typography><ProgressChip label="En espera" /></Stack>}
-          {read.status === 'validating' && <Stack direction="row" justifyContent="space-between" flexWrap="wrap" sx={{ minWidth: 0 }}><Typography sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{scanLabel(read.code)}</Typography><ProgressChip label="Validando" /></Stack>}
-          {read.status === 'accepted' && (() => {
-            const identity = colorPresentation(read.unit);
-            const label = identity.m || 'Identidad incompleta';
+      <Paper component="section" aria-labelledby="direct-kg-batch-title" variant="outlined" sx={{ overflow: 'hidden', borderRadius: 1.5, pb: { xs: 10, md: 0 } }}>
+        <Typography id="direct-kg-batch-title" variant="h6" fontWeight={800} sx={{ px: { xs: 1.5, md: 2.25 }, py: { xs: 1.25, md: 1.75 } }}>Mangas del lote</Typography>
+        <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, .9fr) minmax(0, .6fr) minmax(0, .95fr) 48px', gap: 1.5, px: 2.25, py: 1, bgcolor: 'grey.50', borderBlock: '1px solid', borderColor: 'divider', color: 'text.secondary', fontSize: '0.75rem', fontWeight: 700 }}>
+          <span>Manga</span><span>Pieza</span><span>Color</span><span style={{ textAlign: 'right' }}>Peso neto</span><span>Estado</span><span />
+        </Box>
+        <Stack component="ul" role="list" aria-labelledby="direct-kg-batch-title" spacing={0} sx={{ p: 0, m: 0, listStyle: 'none' }}>
+          {displayRows.length === 0 && <Box component="li" role="listitem" sx={{ px: { xs: 1.5, md: 2.25 }, py: 2, color: 'text.secondary' }}>Escanea la primera manga para armar el lote.</Box>}
+          {displayRows.map((row) => {
+            const identity = colorPresentation(row.unit);
+            const label = identity.m || unitHumanLabel(row.unit, row.code);
+            const actionLabel = label;
             const pieceName = identity.pieceName || 'Pieza no informada';
-            return <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} sx={{ minWidth: 0, flexWrap: 'wrap' }}>
-              <Box sx={{ minWidth: 0, flex: '1 1 0', overflowWrap: 'anywhere' }}>
-                <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>{label}</Typography>
-                <Typography variant="body2" fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{pieceName}</Typography>
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
-                  <ColorDot {...identity} />
-                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{identity.colorName}</Typography>
-                </Stack>
-                <Typography variant="caption" color="text.secondary" display="block">{unitKg(read.unit) ?? '-'} KG verificados</Typography>
-              </Box>
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0 }}><Chip size="small" label="Lista para enviar" color="success" role="status" aria-live="polite" /><Button size="small" color="error" sx={{ minWidth: 44, minHeight: 44 }} disabled={readOnly || busy || confirming || !!pending || !!complete} onClick={() => removeReadCandidate(read)} aria-label={`Quitar del lote ${identity.m || scanLabel(read.code)}`}>Quitar del lote</Button></Stack>
-            </Stack>;
-          })()}
-          {read.status === 'conflict' && <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} sx={{ minWidth: 0, flexWrap: 'wrap' }}>
-            <Box sx={{ minWidth: 0, flex: '1 1 0', overflowWrap: 'anywhere' }}><Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>{unitHumanLabel(read.unit, read.code)}</Typography><Typography variant="body2" color="error" sx={{ overflowWrap: 'anywhere' }}>{conciseStoredError(read.error || 'No se pudo validar.')}</Typography></Box>
-            <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ minWidth: 0 }}><Button size="small" sx={{ minWidth: 44, minHeight: 44 }} disabled={readOnly || busy || confirming || !!pending || !!complete} onClick={() => retryScanRead(read)} aria-label={`Reintentar ${unitHumanLabel(read.unit, read.code)}`}>Reintentar</Button><Button size="small" color="error" sx={{ minWidth: 44, minHeight: 44 }} disabled={readOnly || busy || confirming || !!pending || !!complete} onClick={() => removeReadCandidate(read)} aria-label={`Quitar del lote ${unitHumanLabel(read.unit, read.code)}`}>Quitar del lote</Button></Stack>
-          </Stack>}
-        </Paper>)}
-      </Stack>}
-
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-        <Chip label={`${pendingScanCount} pendientes`} color="info" variant={pendingScanCount ? 'filled' : 'outlined'} />
-        <Chip label={`${acceptedScanCount} aceptadas`} color="success" variant="outlined" />
-        <Chip label={`${rejectedScanCount} rechazadas nuevas`} color={rejectedScanCount ? 'error' : 'default'} variant="outlined" />
-        <Chip label={`${candidates.filter((candidate) => candidate.status === 'ready').length} válidas`} color="success" />
-        {hasConflict && <Chip label={`${conflictCount} en conflicto`} color="error" />}
-        {hasNeedsRevalidation && <Chip label={`${needsRevalidationCount} por revalidar`} color="warning" />}
-        {hasWithdrawn && <Chip label={`${withdrawnCount} ya retiradas`} color="error" variant="outlined" />}
-        <Chip label={`${selectedKg.toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG`} variant="outlined" />
-      </Stack>
-      {displayedCandidates.length > 0 && <Stack component="ul" role="list" aria-label="Mangas seleccionadas para salida directa" spacing={1} sx={{ p: 0, m: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: '1fr', '@media (min-width:600px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
-        {displayedCandidates.map((candidate) => {
-          const identity = colorPresentation(candidate.unit);
-          // A restored conflict may not have a resolver unit yet. Keep the
-          // original selector visible so the worker can identify the row.
-          const label = identity.m || candidateLabel(candidate);
-          const pieceName = identity.pieceName || 'Pieza no informada';
-          const actionLabel = identity.m || candidateLabel(candidate);
-          return <Paper component="li" role="listitem" key={`${candidate.unit?.id || 'conflict'}-${candidate.code}`} variant="outlined" sx={{ p: 1.5, minWidth: 0 }}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'flex-start' }} spacing={1} sx={{ minWidth: 0 }}>
-              <Box sx={{ minWidth: 0, flex: '1 1 0', overflowWrap: 'anywhere' }}>
-                <Typography fontWeight={750} sx={{ overflowWrap: 'anywhere' }}>{label}</Typography>
-                <Typography variant="body2" fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{pieceName}</Typography>
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
-                  <ColorDot {...identity} />
-                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{identity.colorName}</Typography>
-                </Stack>
-                <Typography variant="body2">{unitKg(candidate.unit) == null ? 'KG no disponibles' : `${unitKg(candidate.unit)} KG`}</Typography>
-              </Box>
-              <Button aria-label={`Quitar del lote ${actionLabel}`} size="small" color="error" startIcon={<DeleteOutlineIcon />} sx={{ minWidth: 44, minHeight: 44, alignSelf: { xs: 'stretch', sm: 'auto' } }} onClick={() => removeCandidate(candidate)} disabled={readOnly || busy || !!pending || !!complete}>Quitar del lote</Button>
-            </Stack>
-            <Box sx={{ mt: 1 }}>{candidate.status === 'ready'
-              ? <Chip size="small" label="Lista para enviar" color="success" role="status" aria-live="polite" />
-              : candidate.status === 'needs_revalidation'
-                ? revalidating
-                  ? <ProgressChip label="Validando" />
-                  : candidate.error
-                    ? <Chip size="small" label={conciseStoredError(candidate.error)} color="error" />
-                    : pending
-                      ? <Chip size="small" label="Envío por verificar" color="info" />
-                      : <ProgressChip label="En espera" />
-                : candidate.status === 'withdrawn'
-                  ? <Chip size="small" label="Ya salió a Armado" color="error" />
-                  : <Chip size="small" label={conciseStoredError(candidate.error || 'Conflicto')} color="error" />}</Box>
-          </Paper>;
-        })}
-      </Stack>}
-      {!reviewing && <Button variant="contained" color="success" size="large" startIcon={<SendIcon />} sx={{ minWidth: 44, minHeight: 44 }} onClick={confirm} disabled={readOnly || busy || revalidating || pendingScanCount > 0 || !!pending || !!complete || !!storageError || !candidates.length || hasConflict || hasWithdrawn || !draft.reason.trim() || !draft.holderId || !hasCapabilities}>
-        {confirming ? 'Validando lecturas…' : pendingScanCount > 0 ? 'Validando lecturas…' : `Revisar lote (${candidates.filter((candidate) => candidate.status === 'ready').length})`}
-      </Button>}
+            const canRetry = row.status !== 'withdrawn' && unitState(row.unit) !== 'RETIRADA_ARMADO'
+              && (row.status === 'conflict' || row.status === 'needs_revalidation' || (row.read && row.status === 'waiting' && row.error));
+            const retry = canRetry
+              ? <Button size="small" sx={{ minWidth: 44, minHeight: 40, px: 0.75 }} disabled={readOnly || busy || confirming || !!pending || !!complete} onClick={() => row.read ? retryScanRead(row.read) : void revalidateCandidates({ onlyPending: true, retryConflicts: true, targetCode: row.code })} aria-label={`Reintentar ${actionLabel}`}>Reintentar</Button>
+              : null;
+            const onRemove = row.candidate ? () => removeCandidate(row.candidate) : () => removeReadCandidate(row.read);
+            return <Box component="li" role="listitem" key={row.key} sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr) auto 44px', md: 'minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, .9fr) minmax(0, .6fr) minmax(0, .95fr) 48px' }, gap: { xs: 0.4, md: 1.5 }, alignItems: 'center', px: { xs: 1.5, md: 2.25 }, py: { xs: 1.25, md: 1.5 }, borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
+              <Typography fontWeight={750} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{label}</Typography>
+              <Typography variant="body2" sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, overflowWrap: 'anywhere' }}>{row.status === 'waiting' || row.status === 'validating' ? '—' : pieceName}</Typography>
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, minWidth: 0 }}>
+                {row.status === 'waiting' || row.status === 'validating' ? <Typography variant="body2" color="text.secondary">—</Typography> : <><ColorDot {...identity} /><Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{identity.colorName}</Typography></>}
+              </Stack>
+              <Typography sx={{ gridColumn: { xs: '2', md: 'auto' }, gridRow: { xs: '1', md: 'auto' }, textAlign: { md: 'right' }, fontVariantNumeric: 'tabular-nums', fontWeight: 700, whiteSpace: 'nowrap' }}>{row.status === 'ready' ? `${Number(unitKg(row.unit)).toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG` : '—'}</Typography>
+              <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, minWidth: 0, mt: { xs: 0.25, md: 0 } }}><RowStatus status={row.status} error={row.error} label={label} retry={retry} /></Box>
+              <Button aria-label={`Quitar del lote ${actionLabel}`} size="small" color="error" sx={{ gridColumn: { xs: '3', md: 'auto' }, gridRow: { xs: '1', md: 'auto' }, minWidth: 44, minHeight: 44, px: { xs: 0.5, md: 1 }, justifySelf: 'end' }} onClick={onRemove} disabled={readOnly || busy || !!pending || !!complete}><DeleteOutlineIcon fontSize="small" aria-hidden="true" /><Box component="span" sx={{ display: { xs: 'none', md: 'inline' }, ml: 0.5 }}>Quitar</Box></Button>
+            </Box>;
+          })}
+        </Stack>
+        <Box component="footer" sx={{ position: { xs: 'fixed', md: 'static' }, left: { xs: 0, md: 'auto' }, right: { xs: 0, md: 'auto' }, bottom: { xs: (notice || (error && feedbackFallback_error)) ? 88 : 0, md: 0 }, zIndex: 12, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'center', justifyContent: 'space-between', gap: 1, px: { xs: 1.5, md: 2.25 }, py: { xs: 1.25, md: 1.5 }, bgcolor: { xs: 'background.paper', md: 'success.50' }, borderTop: '1px solid', borderColor: 'divider', boxShadow: { xs: 4, md: 'none' } }}>
+          <Box sx={{ textAlign: { xs: 'center', sm: 'left' } }}><Typography fontWeight={750}>{candidates.filter((candidate) => candidate.status === 'ready').length} {candidates.filter((candidate) => candidate.status === 'ready').length === 1 ? 'manga lista' : 'mangas listas'} · {selectedKg.toLocaleString('es-PE', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG</Typography><Typography variant="caption" color="text.secondary">Solo las mangas listas suman kilos.</Typography></Box>
+          {!reviewing && <Button variant="contained" color="success" size="large" startIcon={<SendIcon />} sx={{ minWidth: { xs: '100%', sm: 180 }, minHeight: 44 }} onClick={confirm} disabled={readOnly || busy || revalidating || pendingScanCount > 0 || !!pending || !!complete || !!storageError || !candidates.length || hasConflict || hasWithdrawn || !draft.reason.trim() || !draft.holderId || !hasCapabilities}>
+            {confirming ? 'Validando lecturas…' : pendingScanCount > 0 ? 'Validando lecturas…' : `Revisar lote (${candidates.filter((candidate) => candidate.status === 'ready').length})`}
+          </Button>}
+        </Box>
+      </Paper>
       </Box>
-      {!candidates.length && <Alert severity="info">Aún no hay mangas seleccionadas. Escanea la primera manga para comenzar.</Alert>}
     </Stack>
   </Paper>;
 }

@@ -97,7 +97,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />);
 
     await scan('QR-RECHAZADO');
-    const list = screen.getByRole('list', { name: 'Lecturas pendientes' });
+    const list = screen.getByRole('list', { name: 'Mangas del lote' });
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
     expect(api.resolve).toHaveBeenCalledTimes(1);
 
@@ -150,7 +150,7 @@ describe('salida directa KG a Armado', () => {
     await waitFor(() => expect(confirmButton()).toBeEnabled());
     await confirmExplicitly();
     fireEvent.click(await screen.findByRole('button', { name: 'Nueva salida' }));
-    expect(screen.queryByRole('list', { name: 'Lecturas pendientes' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Mangas del lote' })).getAllByRole('listitem')).toHaveLength(1);
     expect(screen.queryByText('A', { exact: true })).not.toBeInTheDocument();
     expect(confirmButton()).toBeDisabled();
   });
@@ -210,8 +210,8 @@ describe('salida directa KG a Armado', () => {
 
     await scan('A');
 
-    const list = screen.getByRole('list', { name: 'Lecturas pendientes' });
-    expect(list).toHaveStyle({ gridTemplateColumns: '1fr' });
+    const list = screen.getByRole('list', { name: 'Mangas del lote' });
+    expect(list).toHaveAttribute('aria-labelledby', 'direct-kg-batch-title');
     expect(within(list).getByText('OF-001-OT-001-M-001')).toBeVisible();
     expect(within(list).queryByText('OF-001 · OT-001 · OF-001-OT-001-M-001')).not.toBeInTheDocument();
     expect(within(list).getByText('Tapa')).toBeVisible();
@@ -234,9 +234,13 @@ describe('salida directa KG a Armado', () => {
         },
         status: 'ready',
       }] }));
+    api.resolve.mockResolvedValue({ unit: {
+      ...unit('u-restored', 'QR-RESTORED'),
+      identidad: { m: 'OF-009-OT-010-M-002', pieza: { codigo: 'PC-RESTORED', nombre: 'Manga restaurada' }, color: { nombre: 'Verde', hex: '#008000' } },
+    } });
     render(<DirectKgBatchWithdrawals />);
 
-    const list = await screen.findByRole('list', { name: 'Mangas seleccionadas para salida directa' });
+    const list = await screen.findByRole('list', { name: 'Mangas del lote' });
     expect(within(list).getByText('OF-009-OT-010-M-002')).toBeVisible();
     expect(within(list).getByText('Manga restaurada')).toBeVisible();
     expect(within(list).queryByText('PC-RESTORED')).not.toBeInTheDocument();
@@ -269,7 +273,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />);
     await scan('QR-LEIDO');
 
-    const list = screen.getByRole('list', { name: 'Lecturas pendientes' });
+    const list = screen.getByRole('list', { name: 'Mangas del lote' });
     expect(within(list).getByText(/no tiene un código de manga reconocido/i)).toBeVisible();
     expect(within(list).getByRole('button', { name: 'Reintentar QR-LEIDO' })).toBeVisible();
     expect(within(list).queryByText('Lista para enviar')).not.toBeInTheDocument();
@@ -293,11 +297,11 @@ describe('salida directa KG a Armado', () => {
 
     sendScan(rawQr);
 
-    const list = await screen.findByRole('list', { name: 'Lecturas pendientes' });
+    const list = await screen.findByRole('list', { name: 'Mangas del lote' });
     await waitFor(() => expect(within(list).getByText(/Ya salió a Armado/i)).toBeVisible());
-    expect(within(list).getByText(/Ya salió a Armado/i)).toHaveTextContent(/^Manga escaneada: Ya salió a Armado/);
+    expect(within(list).getByText(/Ya salió a Armado/i)).toHaveTextContent('Ya salió a Armado');
     expect(document.body.textContent).not.toContain(rawQr);
-    expect(within(list).getByRole('button', { name: 'Reintentar Manga escaneada' })).toBeVisible();
+    expect(within(list).queryByRole('button', { name: 'Reintentar Manga escaneada' })).not.toBeInTheDocument();
     expect(within(list).getByRole('button', { name: 'Quitar del lote Manga escaneada' })).toBeVisible();
     expect(api.resolve).toHaveBeenCalledWith(rawQr);
     expect(api.create).not.toHaveBeenCalled();
@@ -373,7 +377,7 @@ describe('salida directa KG a Armado', () => {
     await scan('B');
     await scan('C');
 
-    const list = screen.getByRole('list', { name: 'Lecturas pendientes' });
+    const list = screen.getByRole('list', { name: 'Mangas del lote' });
     expect(within(list).getAllByText('Transparente')).toHaveLength(1);
     expect(within(list).getByText('Azul transparente')).toBeVisible();
     expect(within(list).getByText('No transparente')).toBeVisible();
@@ -402,7 +406,7 @@ describe('salida directa KG a Armado', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(api.resolve).toHaveBeenCalledTimes(2));
     expect(api.create).not.toHaveBeenCalled();
-    expect(screen.getByText(/1 v/)).toBeVisible();
+    expect(screen.getByText('Lista para enviar')).toBeVisible();
   });
 
   it('envía un único payload atómico después de revalidar la selección', async () => {
@@ -491,7 +495,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />); await chooseContext();
     const input = screen.getByLabelText('Escanear etiqueta de manga'); input.focus();
     sendScan('A'); sendScan('B');
-    const queue = screen.getByRole('list', { name: 'Lecturas pendientes' });
+    const queue = screen.getByRole('list', { name: 'Mangas del lote' });
     expect(within(queue).getAllByRole('listitem')).toHaveLength(2);
     expect(within(queue).getByText('A')).toBeVisible();
     expect(within(queue).getByText('B')).toBeVisible();
@@ -515,7 +519,7 @@ describe('salida directa KG a Armado', () => {
     api.resolve.mockImplementation(code => code === 'A' ? first.promise : Promise.resolve({ unit: unit('A', 'A') }));
     render(<DirectKgBatchWithdrawals />);
     sendScan('A'); sendScan('A'); sendScan('ALIAS-A');
-    expect(within(screen.getByRole('list', { name: 'Lecturas pendientes' })).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(screen.getByRole('list', { name: 'Mangas del lote' })).getAllByRole('listitem')).toHaveLength(2);
     expect(api.resolve).toHaveBeenCalledTimes(1);
     expect(audio.play.mock.calls.some(c => c[0] === 'accepted')).toBe(false);
     await act(async () => first.resolve({ unit: unit('A', 'A') }));
@@ -582,7 +586,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />);
     for (let index = 0; index < 32; index += 1) sendScan(`Q${index}`);
     sendScan('EXTRA');
-    expect(within(screen.getByRole('list', { name: 'Lecturas pendientes' })).getAllByRole('listitem')).toHaveLength(32);
+    expect(within(screen.getByRole('list', { name: 'Mangas del lote' })).getAllByRole('listitem')).toHaveLength(32);
     expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveValue('EXTRA');
     expect(screen.getByText(/cola.*llena|límite.*32/i)).toBeVisible();
     expect(api.resolve).toHaveBeenCalledTimes(1); expect(api.create).not.toHaveBeenCalled();
@@ -826,7 +830,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />);
     await waitFor(() => expect(api.resolve).toHaveBeenCalledWith('QR-1'));
     await screen.findByRole('button', { name: 'Reintentar validación' });
-    expect(screen.getByText('1 por revalidar')).toBeVisible();
+    expect(screen.getByText(/1 manga\(s\) necesitan revalidación/)).toBeVisible();
     expect(api.create).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar validación' }));
@@ -840,7 +844,7 @@ describe('salida directa KG a Armado', () => {
     render(<DirectKgBatchWithdrawals />);
     sendScan('QR-NET');
     await waitFor(() => expect(JSON.parse(localStorage.getItem(draftKey)).candidates[0].status).toBe('needs_revalidation'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar validación' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar QR-NET' }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem(draftKey)).candidates[0].status).toBe('ready'));
     expect(api.resolve).toHaveBeenNthCalledWith(2, 'QR-NET');
     expect(api.create).not.toHaveBeenCalled();
@@ -894,7 +898,7 @@ describe('salida directa KG a Armado', () => {
     await waitFor(() => expect(api.resolve).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(JSON.parse(localStorage.getItem(draftKey)).candidates).toHaveLength(1));
     expect(JSON.parse(localStorage.getItem(draftKey)).candidates[0].unit.id).toBe('canonical-offline');
-    const selectionList = screen.getByRole('list', { name: 'Mangas seleccionadas para salida directa' });
+    const selectionList = screen.getByRole('list', { name: 'Mangas del lote' });
     expect(within(selectionList).getAllByRole('listitem')).toHaveLength(1);
     expect(screen.getAllByText(/12\.500 KG/)).toHaveLength(2);
     expect(api.create).not.toHaveBeenCalled();
@@ -906,8 +910,7 @@ describe('salida directa KG a Armado', () => {
     api.resolve.mockResolvedValueOnce({ unit: { ...unit('QR-1', 'QR-1'), estado_logistico: 'RETIRADA_ARMADO' } });
     render(<DirectKgBatchWithdrawals />);
     await screen.findAllByText(/ya salió.*Armado/i);
-    expect(screen.getByText('1 ya retiradas')).toBeVisible();
-    expect(screen.getByText('0 rechazadas nuevas')).toBeVisible();
+    expect(screen.getByText('Ya salió a Armado')).toBeVisible();
     expect(api.create).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Quitar del lote OF-QR-1-OT-QR-1-M-QR-1', exact: true }));
