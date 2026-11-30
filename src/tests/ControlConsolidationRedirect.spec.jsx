@@ -36,7 +36,12 @@ describe('CTL-02 enlaces compatibles', () => {
       <Route path="/control/inventario" element={<WorkspaceFeatureRoute featureKey="control.inventory"><ControlConsolidationRedirect /></WorkspaceFeatureRoute>} />
       <Route path="/almacen/kardex" element={<WorkspaceFeatureRoute featureKey="warehouse.kardex"><Destination /></WorkspaceFeatureRoute>} />
     </Routes></MemoryRouter>);
-    if (readable) expect(screen.getByTestId('destination')).toHaveTextContent('/almacen/kardex?vista=almacenes');
+    if (readable) {
+      expect(screen.getByRole('heading', { name: 'Kardex y existencias' })).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Abrir Kardex de piezas y WIP' }))
+        .toHaveAttribute('href', '/almacen/kardex-piezas');
+      expect(screen.queryByTestId('destination')).not.toBeInTheDocument();
+    }
     else {
       expect(screen.queryByTestId('destination')).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Esta vista no corresponde a tu función' })).toBeVisible();

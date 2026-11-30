@@ -351,7 +351,7 @@ function LegacyInventoryMissingReviewScm({ initialResult = null, requestSessionI
               <Typography variant="overline" color="text.secondary" display="block" sx={{ mt: 1 }}>Ajustes locales de inventario</Typography>
               {selectedMovements.length ? <Stack spacing={.5}>{selectedMovements.slice(-5).map((movement) => <Typography variant="body2" key={movement.id || `${movement.codigo}:${movement.tipo}:${movement.fecha || ''}`}>{movement.tipo} · {movement.delta || '0'} kg</Typography>)}</Stack> : <Typography variant="body2" color="text.secondary">No hay movimientos ni ajustes históricos para esta manga.</Typography>}
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Las salidas, retornos y otros movimientos canónicos se consultan en Kardex.</Typography>
-              <Button href="/almacen/kardex?tab=movements" size="small" sx={{ alignSelf: 'flex-start', mt: .5 }}>Abrir movimientos de Kardex</Button>
+              <Button href="/almacen/kardex-piezas?tab=movements" size="small" sx={{ alignSelf: 'flex-start', mt: .5 }}>Abrir movimientos de Kardex</Button>
             </Box>
           </Stack>
         </Paper>

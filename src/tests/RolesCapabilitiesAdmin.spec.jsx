@@ -123,11 +123,11 @@ describe('TS-010N2: administración de roles y capacidades', () => {
 
     expect(await screen.findByRole('heading', { name: 'Roles y capacidades' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Así verá este rol' })).toBeVisible();
-    expect(screen.getByText(/Acceso principal:/)).toHaveTextContent('Kardex y existencias');
+    expect(screen.getByText(/Acceso principal:/)).toHaveTextContent('Kardex de piezas y WIP');
     expect(screen.getAllByText(/Fabricación · OF.*no está disponible/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText('Persona multirrol').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Persona con un rol').length).toBeGreaterThan(0);
-    expect(screen.getByRole('spinbutton', { name: 'Prioridad de Kardex y existencias' })).toBeVisible();
+    expect(screen.getByRole('spinbutton', { name: 'Prioridad de Kardex de piezas y WIP' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Cambiar perfil' })).not.toBeInTheDocument();
   });
 
@@ -148,9 +148,9 @@ describe('TS-010N2: administración de roles y capacidades', () => {
       codigo: 'AUDITOR_INVENTARIO',
       capacidad_codigos: ['INVENTARIO_VER'],
       workspace_focus: 'Auditar movimientos de inventario.',
-      workspace_start_feature: 'warehouse.kardex',
+      workspace_start_feature: 'warehouse.kardexPieces',
       workspace_preferencias: [
-        { feature_key: 'warehouse.kardex', prioridad: 10, fijada: true },
+        { feature_key: 'warehouse.kardexPieces', prioridad: 10, fijada: true },
       ],
       expected_version: 2,
     })));

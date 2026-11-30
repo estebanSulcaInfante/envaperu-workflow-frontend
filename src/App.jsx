@@ -41,7 +41,7 @@ import ScmEngineeringAdmin from './components/ScmEngineeringAdmin';
 import OtMangasScm from './components/OtMangasScm';
 import FabricationWorkspaceScm from './components/FabricationWorkspaceScm';
 import AssemblyOrdersScm from './components/AssemblyOrdersScm';
-import InventoryScm from './components/InventoryScm';
+import PiecesKardexScm from './components/PiecesKardexScm';
 import KgPtAvailabilityScm from './components/KgPtAvailabilityScm';
 import ReprocessingScm from './components/ReprocessingScm';
 import OperationalAlertsScm from './components/OperationalAlertsScm';
@@ -297,8 +297,9 @@ function App() {
                 <Route path="/produccion/abastecimiento" element={workspace('materials.internalSupply', <InternalSupplyScm />)} />
                 <Route path="/produccion/recepcion-material-preparado" element={workspace('production.preparedMaterialReceipt', <PreparedMaterialMachineScanner />)} />
                 <Route path="/almacen/reservas-staging" element={<Navigate to="/produccion/abastecimiento" replace />} />
-                <Route path="/produccion/kardex" element={workspace('warehouse.kardex', <InventoryScm />)} />
-                <Route path="/almacen/kardex" element={workspace('warehouse.kardex', <InventoryScm />)} />
+                <Route path="/produccion/kardex" element={workspace('warehouse.kardex', null)} />
+                <Route path="/almacen/kardex" element={workspace('warehouse.kardex', null)} />
+                <Route path="/almacen/kardex-piezas" element={workspace('warehouse.kardexPieces', <PiecesKardexScm />)} />
                 <Route path="/almacen/kardex/disponibilidad" element={workspace('warehouse.availability', <KgPtAvailabilityScm />)} />
                 <Route path="/almacen/inventario-c66" element={workspace('warehouse.inventoryC66', <InventoryC66Scm />)} />
                 <Route path="/almacen/revision-faltantes" element={workspace('warehouse.missingReview', <InventoryMissingReviewScm />)} />
