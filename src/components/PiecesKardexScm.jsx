@@ -148,7 +148,7 @@ const itemSearchText = (item) => [
   item?.zona, item?.custodia, item?.estado,
 ].filter(Boolean).join(' ').toLocaleLowerCase('es');
 
-function InitialInventoryView() {
+function InitialInventoryView({ reloadSignal = 0 }) {
   const [items, setItems] = useState([]);
   const [zones, setZones] = useState([]);
   const [pending, setPending] = useState([]);
@@ -156,17 +156,22 @@ function InitialInventoryView() {
   const [zoneFilter, setZoneFilter] = useState('TODAS');
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
+  const requestVersion = useRef(0);
 
   const load = useCallback(async () => {
+    const version = requestVersion.current + 1;
+    requestVersion.current = version;
     setStatus('loading');
     setError('');
     try {
       const payload = await obtenerInventarioInicialPiezasScm();
+      if (version !== requestVersion.current) return;
       setItems(Array.isArray(payload?.items) ? payload.items : []);
       setZones(Array.isArray(payload?.zonas) ? payload.zonas : []);
       setPending(Array.isArray(payload?.pendientes) ? payload.pendientes : []);
       setStatus('ready');
     } catch (cause) {
+      if (version !== requestVersion.current) return;
       setError(mensajeErrorScm(cause, 'No se pudo cargar el inventario inicial por habitación.'));
       setStatus('error');
     }
@@ -177,8 +182,11 @@ function InitialInventoryView() {
     Promise.resolve().then(() => {
       if (active) load();
     });
-    return () => { active = false; };
-  }, [load]);
+    return () => {
+      active = false;
+      requestVersion.current += 1;
+    };
+  }, [load, reloadSignal]);
 
   const zonesWithPending = useMemo(() => {
     const known = new Map(zones.filter((zone) => zone?.codigo).map((zone) => [zone.codigo, zone]));
@@ -215,10 +223,17 @@ function InitialInventoryView() {
     available: result.available + row.available,
   }), { count: 0, historic: 0, available: 0 }), [summaryByZone]);
 
+  const viewHeading = (
+    <Box>
+      <Typography component="h2" variant="h5" fontWeight={850}>Inventario inicial por habitación</Typography>
+      <Typography variant="body2" color="text.secondary">La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados.</Typography>
+    </Box>
+  );
+
   if (status === 'loading') {
     return (
       <Stack spacing={2.5}>
-        <PageHeader title="Inventario inicial por habitación" description="La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados." />
+        {viewHeading}
         <Alert severity="info" role="status" aria-label="Cargando inventario inicial">Cargando inventario inicial…</Alert>
       </Stack>
     );
@@ -227,20 +242,15 @@ function InitialInventoryView() {
   if (status === 'error') {
     return (
       <Stack spacing={2.5}>
-        <PageHeader title="Inventario inicial por habitación" description="La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados." />
+        {viewHeading}
         <Alert severity="error" action={<Button color="inherit" onClick={load}>Reintentar</Button>}>{error}</Alert>
-        <Button component={RouterLink} to="/almacen/kardex-piezas" variant="outlined" sx={{ alignSelf: 'flex-start' }}>Volver a Inventario de piezas y WIP</Button>
       </Stack>
     );
   }
 
   return (
     <Stack spacing={2.5}>
-      <PageHeader
-        title="Inventario inicial por habitación"
-        description="La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados."
-        actions={<Button component={RouterLink} to="/almacen/kardex-piezas" variant="outlined">Volver a Inventario de piezas y WIP</Button>}
-      />
+      {viewHeading}
       <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
           <TextField
@@ -400,6 +410,7 @@ function PiecesKardexWorkspace({ can }) {
   } = readUrlFilters(searchParams);
   const urlKey = searchParams.toString();
   const initialView = searchParams.get('vista') === 'inventario-inicial';
+  const selectedTab = initialView ? 'initial' : activeTab;
   const [draft, setDraft] = useState(null);
   const query = draft?.urlKey === urlKey ? draft.value : debouncedQuery;
   const queryTimer = useRef(null);
@@ -413,6 +424,7 @@ function PiecesKardexWorkspace({ can }) {
   const [exportState, setExportState] = useState('idle');
   const [exportError, setExportError] = useState('');
   const [exportNotice, setExportNotice] = useState('');
+  const [initialRefreshVersion, setInitialRefreshVersion] = useState(0);
   const exportController = useRef(null);
   const mountedRef = useRef(true);
   const requestKey = JSON.stringify([criteria, page, cursor]);
@@ -430,6 +442,7 @@ function PiecesKardexWorkspace({ can }) {
 
   const refresh = () => {
     setRefreshVersion((value) => value + 1);
+    if (initialView) setInitialRefreshVersion((value) => value + 1);
   };
 
   const downloadExport = async () => {
@@ -576,7 +589,14 @@ function PiecesKardexWorkspace({ can }) {
   };
 
   const changeTab = (tab) => {
-    changeFilters({ tab, ordenar: null }, false);
+    if (tab === 'initial') {
+      globalThis.clearTimeout(queryTimer.current);
+      setDraft(null);
+      updateUrl({ vista: 'inventario-inicial', tab: null }, false);
+      updateUrl({ q: query.trim(), vista: 'inventario-inicial', tab: null }, false);
+      return;
+    }
+    changeFilters({ vista: null, tab, ordenar: null }, false);
   };
 
   const handleQueryChange = (event) => {
@@ -589,61 +609,46 @@ function PiecesKardexWorkspace({ can }) {
     }, 250);
   };
 
-  if (initialView) return <InitialInventoryView />;
-
-  if (summaryBusy && busy && !error) {
-    return (
-      <Stack spacing={2.5}>
-        <PageHeader
-          title="Inventario de piezas y WIP"
-          description="Consulta el saldo registrado y los movimientos de piezas y subensambles en kilos."
-        />
-        <Alert severity="info" role="status" aria-label="Cargando Inventario de piezas y WIP">
-          Cargando saldo registrado y movimientos de piezas y WIP…
-        </Alert>
-      </Stack>
-    );
-  }
-
-  return (
-    <Stack spacing={2.5}>
-      <PageHeader
-        title="Inventario de piezas y WIP"
-        description="Consulta el saldo registrado y los movimientos de piezas y subensambles en kilos."
-        actions={
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-            <Button
-              startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={18} /> : <DownloadOutlinedIcon />}
-              variant="contained"
-              onClick={downloadExport}
-              disabled={exportState === 'loading'}
-            >
-              {exportState === 'loading' ? 'Generando…' : 'Exportar a Excel'}
-            </Button>
-            <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
-              Actualizar
-            </Button>
-          </Stack>
-        }
-      />
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }} flexWrap="wrap" useFlexGap>
-        {can('INVENTARIO_CONTEO_C66') && (
-          <Button component={RouterLink} to="/almacen/inventario-c66" variant="text" size="small">
-            Conteo C66
+  const pageHeader = (
+    <PageHeader
+      title="Inventario de piezas y WIP"
+      description="Consulta saldos y movimientos de piezas y subensambles en kilos. El Excel incluye todos los saldos y movimientos de piezas y WIP."
+      actions={
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
+          <Button
+            startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={18} /> : <DownloadOutlinedIcon />}
+            variant="contained"
+            onClick={downloadExport}
+            disabled={exportState === 'loading'}
+          >
+            {exportState === 'loading' ? 'Generando…' : 'Exportar a Excel'}
           </Button>
-        )}
-        {can('INVENTARIO_VER') && (
-          <Button component={RouterLink} to="/almacen/revision-faltantes" variant="text" size="small">
-            Revisión de faltantes
+          <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
+            Actualizar
           </Button>
-        )}
-        <Button component={RouterLink} to="/almacen/kardex-piezas?vista=inventario-inicial" variant="text" size="small">
-          Inventario inicial por habitación
+        </Stack>
+      }
+    />
+  );
+  const navigationLinks = (
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }} flexWrap="wrap" useFlexGap>
+      {can('INVENTARIO_CONTEO_C66') && (
+        <Button component={RouterLink} to="/almacen/inventario-c66" variant="text" size="small">
+          Conteo C66
         </Button>
-        <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 520 }}>
-          Al cerrar un conteo completo se solicita la revisión. La aprobación registra el ajuste en el Kardex.
-        </Typography>
-      </Stack>
+      )}
+      {can('INVENTARIO_VER') && (
+        <Button component={RouterLink} to="/almacen/revision-faltantes" variant="text" size="small">
+          Revisión de faltantes
+        </Button>
+      )}
+      <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 520 }}>
+        El inventario inicial por habitación es una consulta aparte, disponible en la pestaña de este espacio.
+      </Typography>
+    </Stack>
+  );
+  const exportFeedback = (
+    <>
       {exportNotice && <Alert severity="success" onClose={() => setExportNotice('')}>{exportNotice}</Alert>}
       {exportState === 'loading' && (
         <Alert severity="info" role="status" aria-label="Exportación a Excel en curso">
@@ -663,6 +668,59 @@ function PiecesKardexWorkspace({ can }) {
           {exportError}
         </Alert>
       )}
+    </>
+  );
+  const tabs = (
+    <Tabs
+      value={selectedTab}
+      onChange={(_event, value) => changeTab(value)}
+      aria-label="Vistas del Inventario de piezas y WIP"
+      variant="scrollable"
+      scrollButtons="auto"
+    >
+      <Tab
+        id="pieces-kardex-tab-balances"
+        aria-controls="pieces-kardex-panel-balances"
+        value="balances"
+        label={`Saldos${selectedTab === 'balances' ? ` · ${pageMeta.total}` : ''}`}
+      />
+      <Tab
+        id="pieces-kardex-tab-movements"
+        aria-controls="pieces-kardex-panel-movements"
+        value="movements"
+        label={`Movimientos de Kardex${selectedTab === 'movements' ? ` · ${pageMeta.total}` : ''}`}
+      />
+      <Tab
+        id="pieces-kardex-tab-initial"
+        aria-controls="pieces-kardex-panel-initial"
+        value="initial"
+        label="Inventario inicial por habitación"
+      />
+    </Tabs>
+  );
+
+  if (initialView) {
+    return (
+      <Stack spacing={2.5}>
+        {pageHeader}
+        {navigationLinks}
+        {exportFeedback}
+        <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
+          {tabs}
+          <Divider />
+        </Paper>
+        <Box role="tabpanel" id="pieces-kardex-panel-initial" aria-labelledby="pieces-kardex-tab-initial">
+          <InitialInventoryView reloadSignal={initialRefreshVersion} />
+        </Box>
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack spacing={2.5}>
+      {pageHeader}
+      {navigationLinks}
+      {exportFeedback}
       {error && !stale && (
         <Alert
           severity="error"
@@ -697,18 +755,10 @@ function PiecesKardexWorkspace({ can }) {
         onRetry={refresh}
       />
       <Paper variant="outlined" aria-busy={busy} sx={{ overflow: 'hidden', borderRadius: 3 }}>
-        <Tabs
-          value={activeTab}
-          onChange={(_event, value) => changeTab(value)}
-          aria-label="Vistas del Inventario de piezas y WIP"
-          variant="scrollable"
-          scrollButtons="auto"
-        >
-          <Tab value="balances" label={`Saldos${activeTab === 'balances' ? ` · ${pageMeta.total}` : ''}`} />
-          <Tab value="movements" label={`Movimientos de Kardex${activeTab === 'movements' ? ` · ${pageMeta.total}` : ''}`} />
-        </Tabs>
-        <Divider />
-        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ p: 2 }}>
+        {tabs}
+        <Box role="tabpanel" id={`pieces-kardex-panel-${selectedTab}`} aria-labelledby={`pieces-kardex-tab-${selectedTab}`}>
+          <Divider />
+          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ p: 2 }}>
           <TextField
             fullWidth
             size="small"
@@ -787,14 +837,14 @@ function PiecesKardexWorkspace({ can }) {
               ))}
             </Select>
           </FormControl>
-        </Stack>
-        <Box sx={{ px: 2, pb: 1 }}>
+          </Stack>
+          <Box sx={{ px: 2, pb: 1 }}>
           <Typography variant="body2" color="text.secondary">
             <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visible(s)
           </Typography>
-        </Box>
-        <Divider />
-        {busy ? (
+          </Box>
+          <Divider />
+          {busy ? (
           <Alert severity="info" role="status" aria-label="Cargando tabla del Kardex">
             Cargando resultados…
           </Alert>
@@ -814,9 +864,9 @@ function PiecesKardexWorkspace({ can }) {
                 : 'No hay saldos de piezas y WIP en el alcance activo.'
             }
           />
-        )}
-        <Divider />
-        <TablePagination
+          )}
+          <Divider />
+          <TablePagination
           component="div"
           count={pageMeta.total}
           page={page}
@@ -831,7 +881,8 @@ function PiecesKardexWorkspace({ can }) {
           rowsPerPageOptions={[25, 50, 100]}
           labelRowsPerPage="Filas por página"
           labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
-        />
+          />
+        </Box>
       </Paper>
     </Stack>
   );

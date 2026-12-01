@@ -2,7 +2,7 @@ import { createTheme, ThemeProvider } from '@mui/material';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import PiecesKardexScm from '../components/PiecesKardexScm';
 
 const inventoryApi = vi.hoisted(() => ({
@@ -26,9 +26,11 @@ vi.mock('../context/ScmActorContext', () => ({
   useScmActor: () => actor,
 }));
 
-const renderView = (path = '/') => render(
+const LocationProbe = () => <output data-testid="location-search">{useLocation().search}</output>;
+
+const renderView = (path = '/', { probe = false } = {}) => render(
   <ThemeProvider theme={createTheme()}>
-    <MemoryRouter initialEntries={[path]}><PiecesKardexScm /></MemoryRouter>
+    <MemoryRouter initialEntries={[path]}><PiecesKardexScm />{probe && <LocationProbe />}</MemoryRouter>
   </ThemeProvider>,
 );
 
@@ -57,12 +59,11 @@ describe('Kardex especializado de piezas y WIP', () => {
     inventoryApi.obtenerInventarioInicialPiezasScm.mockResolvedValue({ items: [], zonas: [] });
   });
 
-  it('ofrece un permalink al inventario inicial sin consultarlo mientras la vista principal sigue abierta', async () => {
+  it('mantiene disponible la pestaña de inventario inicial sin consultarlo mientras la vista principal sigue abierta', async () => {
     renderView();
 
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Inventario inicial por habitación' }))
-      .toHaveAttribute('href', '/almacen/kardex-piezas?vista=inventario-inicial');
+    expect(screen.getByRole('tab', { name: 'Inventario inicial por habitación' })).toBeVisible();
     expect(inventoryApi.obtenerInventarioInicialPiezasScm).not.toHaveBeenCalled();
   });
 
@@ -104,6 +105,76 @@ describe('Kardex especializado de piezas y WIP', () => {
     await userEvent.click(screen.getByRole('option', { name: 'Almacén de piezas general' }));
     expect(screen.getByText('M-001')).toBeVisible();
     expect(screen.queryByText('M-002')).not.toBeInTheDocument();
+  });
+
+  it('mantiene las tres vistas y el Excel general visibles al abrir inventario inicial', async () => {
+    renderView('/almacen/kardex-piezas?vista=inventario-inicial');
+
+    expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Saldos/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Movimientos de Kardex/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Inventario inicial por habitación/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeVisible();
+    expect(screen.getByText(/Excel incluye todos los saldos y movimientos de piezas y WIP/i)).toBeVisible();
+    expect(inventoryApi.explorarSaldosInventarioScm).not.toHaveBeenCalled();
+    expect(inventoryApi.listarMovimientosInventarioScm).not.toHaveBeenCalled();
+  });
+
+  it('conserva la búsqueda pendiente al entrar a inventario inicial', async () => {
+    renderView('/', { probe: true });
+
+    const search = await screen.findByLabelText('Buscar pieza o WIP');
+    await userEvent.type(search, 'asa');
+    await userEvent.click(screen.getByRole('tab', { name: /Inventario inicial por habitación/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Inventario inicial por habitación' })).toBeVisible();
+    expect(screen.getByTestId('location-search')).toHaveTextContent('q=asa&vista=inventario-inicial');
+  });
+
+  it('conecta cada pestaña con su panel mediante ARIA', async () => {
+    renderView();
+
+    const balancesTab = await screen.findByRole('tab', { name: /Saldos/i });
+    const balancesPanel = screen.getByRole('tabpanel');
+    expect(balancesTab).toHaveAttribute('aria-controls', balancesPanel.id);
+    expect(balancesPanel).toHaveAttribute('aria-labelledby', balancesTab.id);
+  });
+
+  it('conserva la navegación y el Excel si falla el inventario inicial, y permite reintentar', async () => {
+    inventoryApi.obtenerInventarioInicialPiezasScm
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ items: [], zonas: [] });
+
+    renderView('/almacen/kardex-piezas?vista=inventario-inicial');
+
+    expect(await screen.findByText(/No se pudo cargar el inventario inicial/i)).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Saldos/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Movimientos de Kardex/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Inventario inicial por habitación/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Resumen por zona')).toBeVisible();
+  });
+
+  it('ignora una respuesta tardía de inventario inicial después de Actualizar', async () => {
+    let resolveFirst;
+    const firstResponse = new Promise((resolve) => { resolveFirst = resolve; });
+    inventoryApi.obtenerInventarioInicialPiezasScm
+      .mockReturnValueOnce(firstResponse)
+      .mockResolvedValueOnce({ items: [{ manga: 'M-NEW', zona_codigo: 'Z1', zona: 'Zona nueva', neto_kg: '1', disponible_kg: '1' }], zonas: [] });
+
+    renderView('/almacen/kardex-piezas?vista=inventario-inicial');
+    await waitFor(() => expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await waitFor(() => expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('M-NEW')).toBeVisible();
+
+    resolveFirst({ items: [{ manga: 'M-OLD', zona_codigo: 'Z1', zona: 'Zona vieja', neto_kg: '9', disponible_kg: '9' }], zonas: [] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByText('M-OLD')).not.toBeInTheDocument();
+    expect(screen.getByText('M-NEW')).toBeVisible();
   });
 
   it('consulta sólo PIEZAS_WIP en KG, inicia en saldos y no envía scope', async () => {
