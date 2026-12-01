@@ -1,14 +1,9 @@
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   CircularProgress,
   Divider,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   FormControl,
   InputAdornment,
   InputLabel,
@@ -198,8 +193,6 @@ function PiecesKardexWorkspace({ can }) {
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [tableResult, setTableResult] = useState(null);
   const [summaryResult, setSummaryResult] = useState(null);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exportPiece, setExportPiece] = useState(null);
   const [exportState, setExportState] = useState('idle');
   const [exportError, setExportError] = useState('');
   const [exportNotice, setExportNotice] = useState('');
@@ -214,33 +207,12 @@ function PiecesKardexWorkspace({ can }) {
   const stale = Boolean(error && currentTable?.updatedAt);
   const lastUpdatedAt = currentTable?.updatedAt;
   const summary = summaryResult?.data || EMPTY_SUMMARY;
-  const pieceOptions = useMemo(
-    () => (Array.isArray(summary.piezas) ? summary.piezas : [])
-      .filter((item) => item && item.id !== null && item.id !== undefined && String(item.nombre || '').trim())
-      .map((item) => ({
-        id: item.id,
-        nombre: String(item.nombre).trim(),
-        codigo: String(item.codigo || '').trim(),
-      })),
-    [summary],
-  );
   const summaryBusy = summaryResult?.version !== refreshVersion;
   const summaryError = summaryResult?.error;
   const asOf = summary.as_of;
 
   const refresh = () => {
     setRefreshVersion((value) => value + 1);
-  };
-
-  const openExport = () => {
-    setExportPiece(null);
-    setExportError('');
-    setExportState('idle');
-    setExportOpen(true);
-  };
-
-  const closeExport = () => {
-    if (exportState !== 'loading') setExportOpen(false);
   };
 
   const downloadExport = async () => {
@@ -251,7 +223,7 @@ function PiecesKardexWorkspace({ can }) {
     setExportError('');
     setExportNotice('');
     try {
-      const workbook = await exportarKardexPiezasScm(exportPiece?.id, { signal: controller.signal });
+      const workbook = await exportarKardexPiezasScm(undefined, { signal: controller.signal });
       if (!mountedRef.current || controller.signal.aborted) return;
       const objectUrl = globalThis.URL?.createObjectURL?.(workbook.blob);
       if (!objectUrl) throw new Error('El navegador no pudo preparar el archivo Excel.');
@@ -263,7 +235,7 @@ function PiecesKardexWorkspace({ can }) {
       link.remove();
       globalThis.URL?.revokeObjectURL?.(objectUrl);
       setExportState('success');
-      setExportNotice(`Excel descargado: ${exportPiece?.nombre || 'todas las piezas y WIP'}.`);
+      setExportNotice('Excel descargado: todas las piezas y WIP.');
     } catch (cause) {
       if (!mountedRef.current || controller.signal.aborted) return;
       setExportState('error');
@@ -419,8 +391,13 @@ function PiecesKardexWorkspace({ can }) {
         description="Consulta el saldo registrado y los movimientos de piezas y subensambles en kilos."
         actions={
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-            <Button startIcon={<DownloadOutlinedIcon />} variant="contained" onClick={openExport}>
-              Exportar a Excel
+            <Button
+              startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={18} /> : <DownloadOutlinedIcon />}
+              variant="contained"
+              onClick={downloadExport}
+              disabled={exportState === 'loading'}
+            >
+              {exportState === 'loading' ? 'Generando…' : 'Exportar a Excel'}
             </Button>
             <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
               Actualizar
@@ -444,6 +421,24 @@ function PiecesKardexWorkspace({ can }) {
         </Typography>
       </Stack>
       {exportNotice && <Alert severity="success" onClose={() => setExportNotice('')}>{exportNotice}</Alert>}
+      {exportState === 'loading' && (
+        <Alert severity="info" role="status" aria-label="Exportación a Excel en curso">
+          Preparando el Excel…
+        </Alert>
+      )}
+      {exportState === 'error' && (
+        <Alert
+          severity="error"
+          aria-label="Error de exportación"
+          action={
+            <Button color="inherit" onClick={downloadExport}>
+              Reintentar exportación
+            </Button>
+          }
+        >
+          {exportError}
+        </Alert>
+      )}
       {error && !stale && (
         <Alert
           severity="error"
@@ -614,53 +609,6 @@ function PiecesKardexWorkspace({ can }) {
           labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
         />
       </Paper>
-      <Dialog open={exportOpen} onClose={closeExport} fullWidth maxWidth="sm">
-        <DialogTitle>Exportar Kardex a Excel</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <Typography>
-              El archivo incluye las hojas <strong>Saldos</strong> y <strong>Movimientos</strong>, con todos sus registros.
-            </Typography>
-            <Autocomplete
-              options={pieceOptions}
-              value={exportPiece}
-              onChange={(_event, value) => setExportPiece(value)}
-              isOptionEqualToValue={(option, value) => String(option.id) === String(value.id)}
-              getOptionKey={(option) => String(option.id)}
-              getOptionLabel={(option) => option?.nombre || ''}
-              noOptionsText="No hay piezas en el resumen"
-              renderOption={(props, option) => {
-                const { key, ...optionProps } = props;
-                return (
-                  <li key={key || option.id} {...optionProps}>
-                    <Stack spacing={0.15}>
-                      <Typography>{option.nombre}</Typography>
-                      {option.codigo && <Typography variant="caption" color="text.secondary">{option.codigo}</Typography>}
-                    </Stack>
-                  </li>
-                );
-              }}
-              renderInput={(params) => <TextField {...params} label="Pieza (opcional)" helperText="Por defecto: todas las piezas y WIP" />}
-            />
-            <Typography variant="body2" color="text.secondary">
-              Alcance seleccionado: <strong>{exportPiece?.nombre || 'Todas las piezas y WIP'}</strong>
-            </Typography>
-            {exportState === 'loading' && (
-              <Alert severity="info" role="status" icon={<CircularProgress size={18} />}>
-                Preparando el Excel…
-              </Alert>
-            )}
-            {exportState === 'error' && <Alert severity="error">{exportError}</Alert>}
-            {exportState === 'success' && <Alert severity="success">Descarga iniciada.</Alert>}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={closeExport} disabled={exportState === 'loading'}>Cerrar</Button>
-          <Button onClick={downloadExport} variant="contained" disabled={exportState === 'loading'}>
-            {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Stack>
   );
 }
