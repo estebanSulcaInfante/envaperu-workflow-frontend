@@ -1,5 +1,5 @@
 import { createTheme, ThemeProvider } from '@mui/material';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -217,6 +217,16 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.queryByRole('button', { name: /Registrar|Ajustar|Apertura/i })).not.toBeInTheDocument();
   });
 
+  it('muestra la fecha del movimiento en hora America/Lima', async () => {
+    inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [{
+      id: 'mov-lima', created_at: '2026-11-30T15:00:00Z', articulo_codigo: 'PZ-LIMA',
+      articulo_nombre: 'Pieza Lima', ubicacion_codigo: 'PZ-A1', tipo: 'ENTRADA', unidad: 'KG',
+    }] });
+    renderView('/almacen/kardex-piezas?tab=movements');
+    await screen.findByText(/Pieza Lima/);
+    expect(screen.getByText(/30\/11\/2026, 10:00/)).toBeVisible();
+  });
+
   it('abre el deep link de movimientos con orden reciente válido para la API', async () => {
     renderView('/almacen/kardex-piezas?tab=movements');
     expect(await screen.findByRole('tab', { name: /Movimientos/i })).toHaveAttribute('aria-selected', 'true');
@@ -334,6 +344,62 @@ describe('Kardex especializado de piezas y WIP', () => {
     await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith(undefined, expect.objectContaining({
       params: expect.objectContaining({ tabla: 'movimientos', q: 'asa', ubicacion: 'PZ-A1', kardex: 'PIEZAS_WIP', unidad: 'KG' }),
     })));
+  });
+
+  it('aplica un rango inclusivo de movimientos a la consulta, URL, paginación y Excel', async () => {
+    inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({
+      items: [{
+        id: 'mov-date', created_at: '2026-11-30T15:00:00Z', articulo_codigo: 'PZ-01',
+        articulo_nombre: 'Pieza azul', ubicacion_codigo: 'PZ-A1', tipo: 'ENTRADA',
+        cantidad_delta: '4.000', saldo_fisico_resultante: '14.000', motivo: 'Recepción', unidad: 'KG',
+      }],
+      page: { total: 1, has_more: false, next_cursor: null, limit: 25 },
+    });
+    inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'movimientos.xlsx' });
+    renderView('/almacen/kardex-piezas?tab=movements', { probe: true });
+
+    await screen.findByText(/Pieza azul/);
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-11-01' } });
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-11-30' } });
+
+    await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' }),
+    ));
+    expect(screen.getByTestId('location-search')).toHaveTextContent('fecha_desde=2026-11-01');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('fecha_hasta=2026-11-30');
+    await userEvent.click(screen.getByRole('button', { name: /Descargar movimientos en Excel/i }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith(undefined, expect.objectContaining({
+      params: expect.objectContaining({ tabla: 'movimientos', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' }),
+    })));
+  });
+
+  it('ofrece Hoy y Todas las fechas en hora Lima y no consulta rangos invertidos', async () => {
+    renderView('/almacen/kardex-piezas?tab=movements&fecha_desde=2026-11-10&fecha_hasta=2026-11-01');
+
+    expect(await screen.findByRole('alert', { name: /rango de fechas/i })).toHaveTextContent(/fecha inicial no puede ser posterior/i);
+    expect(inventoryApi.listarMovimientosInventarioScm).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /Descargar movimientos en Excel/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Go to next page/i })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Todas las fechas' }));
+    await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalled());
+    expect(screen.getByLabelText('Desde')).toHaveValue('');
+    expect(screen.getByLabelText('Hasta')).toHaveValue('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hoy' }));
+    const todayParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const today = `${todayParts.find((part) => part.type === 'year').value}-${todayParts.find((part) => part.type === 'month').value}-${todayParts.find((part) => part.type === 'day').value}`;
+    expect(screen.getByLabelText('Desde')).toHaveValue(today);
+    expect(screen.getByLabelText('Hasta')).toHaveValue(today);
+  });
+
+  it('mantiene Saldos intactos al cambiar desde Movimientos con fechas', async () => {
+    renderView('/almacen/kardex-piezas?tab=movements&fecha_desde=2026-11-01&fecha_hasta=2026-11-30');
+    await screen.findByLabelText('Desde');
+    await userEvent.click(screen.getByRole('tab', { name: /^Saldos/ }));
+    expect(screen.queryByRole('textbox', { name: 'Desde' })).not.toBeInTheDocument();
+    await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
+      expect.not.objectContaining({ fecha_desde: expect.anything(), fecha_hasta: expect.anything() }),
+    ));
   });
 
   it('filtra localmente la tabla integrada y exporta sólo la zona elegida', async () => {

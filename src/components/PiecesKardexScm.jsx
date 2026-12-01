@@ -64,6 +64,27 @@ const DEFAULT_FILTERS = {
 const AVAILABILITY_FILTERS = ['TODOS', 'CON_EXISTENCIA', 'LIBRE', 'RESERVADO', 'NO_DISPONIBLE'];
 const PENDING_ZONE = '__PENDIENTE__';
 
+const todayInLima = () => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+};
+
+const isIsoDate = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+};
+
+const dateRangeMessage = (start, end) => {
+  if (!start && !end) return '';
+  if ((start && !isIsoDate(start)) || (end && !isIsoDate(end))) return 'Usa fechas válidas con formato AAAA-MM-DD.';
+  if (start && end && start > end) return 'La fecha inicial no puede ser posterior a la fecha final.';
+  return '';
+};
+
 const readUrlFilters = (params) => {
   const tab = params.get('tab') === 'movements' ? 'movements' : 'balances';
   const requestedSort = params.get('ordenar');
@@ -75,6 +96,8 @@ const readUrlFilters = (params) => {
     availability: AVAILABILITY_FILTERS.includes(params.get('disponibilidad'))
       ? params.get('disponibilidad')
       : 'TODOS',
+    dateFrom: params.get('fecha_desde') || '',
+    dateTo: params.get('fecha_hasta') || '',
     sort: allowedSorts.includes(requestedSort) ? requestedSort : tab === 'movements' ? 'RECIENTES' : 'CODIGO',
     limit: [25, 50, 100].includes(Number(params.get('limite')))
       ? Number(params.get('limite'))
@@ -431,6 +454,8 @@ function PiecesKardexWorkspace({ can }) {
     q: debouncedQuery,
     location,
     availability,
+    dateFrom,
+    dateTo,
     sort,
     limit: rowsPerPage,
   } = readUrlFilters(searchParams);
@@ -440,7 +465,17 @@ function PiecesKardexWorkspace({ can }) {
   const [draft, setDraft] = useState(null);
   const query = draft?.urlKey === urlKey ? draft.value : debouncedQuery;
   const queryTimer = useRef(null);
-  const criteria = JSON.stringify([activeTab, debouncedQuery, location, availability, sort, rowsPerPage]);
+  const dateRangeError = activeTab === 'movements' ? dateRangeMessage(dateFrom, dateTo) : '';
+  const criteria = JSON.stringify([
+    activeTab,
+    debouncedQuery,
+    location,
+    availability,
+    activeTab === 'movements' ? dateFrom : '',
+    activeTab === 'movements' ? dateTo : '',
+    sort,
+    rowsPerPage,
+  ]);
   const [pagination, setPagination] = useState({ criteria, page: 0, cursors: [null] });
   const page = pagination.criteria === criteria ? pagination.page : 0;
   const cursor = page ? pagination.cursors[page] : null;
@@ -458,7 +493,7 @@ function PiecesKardexWorkspace({ can }) {
   const currentTable = tableResult?.key === requestKey ? tableResult : null;
   const rows = currentTable?.items || EMPTY_ROWS;
   const pageMeta = currentTable?.meta || pageFrom();
-  const busy = currentTable?.version !== refreshVersion;
+  const busy = !dateRangeError && currentTable?.version !== refreshVersion;
   const error = !busy && currentTable?.error;
   const stale = Boolean(error && currentTable?.updatedAt);
   const lastUpdatedAt = currentTable?.updatedAt;
@@ -480,6 +515,8 @@ function PiecesKardexWorkspace({ can }) {
       ...(table === 'balances' && availability !== 'TODOS' ? { disponibilidad: availability } : {}),
       ...(table !== 'initial' && location !== 'TODAS' ? { ubicacion: location } : {}),
       ...(table !== 'initial' && debouncedQuery ? { q: debouncedQuery } : {}),
+      ...(table === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
+      ...(table === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
       ...(table !== 'initial' ? { ordenar: sort } : {}),
       ...specificParams,
     };
@@ -569,10 +606,18 @@ function PiecesKardexWorkspace({ can }) {
       ...(debouncedQuery ? { q: debouncedQuery } : {}),
       ...(location !== 'TODAS' ? { ubicacion: location } : {}),
       ...(activeTab === 'balances' ? { disponibilidad: availability } : {}),
+      ...(activeTab === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
+      ...(activeTab === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
       ordenar: sort,
       limite: rowsPerPage,
       ...(cursor ? { cursor } : {}),
     };
+    if (dateRangeError) {
+      setTableResult({ key: requestKey, version: refreshVersion, items: [], meta: pageFrom() });
+      return () => {
+        active = false;
+      };
+    }
     const request =
       activeTab === 'balances'
         ? explorarSaldosInventarioScm(requestParams)
@@ -581,13 +626,14 @@ function PiecesKardexWorkspace({ can }) {
       .then((payload) => {
         if (!active) return;
         const items = (payload?.items || []).filter((item) => unit(item) === 'KG');
-        setTableResult({
+        const result = {
           key: requestKey,
           version: refreshVersion,
           items,
           meta: pageFrom(payload, items.length),
           updatedAt: payload?.as_of || new Date().toISOString(),
-        });
+        };
+        setTableResult(result);
       })
       .catch((cause) => {
         if (!active) return;
@@ -601,7 +647,7 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [activeTab, availability, cursor, debouncedQuery, inventoryView, location, requestKey, refreshVersion, rowsPerPage, sort]);
+  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, requestKey, refreshVersion, rowsPerPage, sort]);
 
   const totals = useMemo(() => summarize(summary), [summary]);
   const locationOptions = useMemo(() => {
@@ -784,7 +830,8 @@ function PiecesKardexWorkspace({ can }) {
         {tabs}
         <Box role="tabpanel" id={`pieces-kardex-panel-${selectedTab}`} aria-labelledby={`pieces-kardex-tab-${selectedTab}`}>
           <Divider />
-          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ p: 2 }}>
+          <Stack spacing={1.5} sx={{ p: 2 }}>
+          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ width: '100%' }}>
           <TextField
             fullWidth
             size="small"
@@ -864,6 +911,42 @@ function PiecesKardexWorkspace({ can }) {
             </Select>
           </FormControl>
           </Stack>
+          {activeTab === 'movements' && (
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ width: '100%' }}>
+              <TextField
+                size="small"
+                type="date"
+                label="Desde"
+                value={dateFrom}
+                onChange={(event) => changeFilters({ fecha_desde: event.target.value })}
+                error={Boolean(dateRangeError)}
+                slotProps={{ inputLabel: { shrink: true } }}
+                sx={{ minWidth: { sm: 170 } }}
+              />
+              <TextField
+                size="small"
+                type="date"
+                label="Hasta"
+                value={dateTo}
+                onChange={(event) => changeFilters({ fecha_hasta: event.target.value })}
+                error={Boolean(dateRangeError)}
+                slotProps={{ inputLabel: { shrink: true } }}
+                sx={{ minWidth: { sm: 170 } }}
+              />
+              <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); changeFilters({ fecha_desde: today, fecha_hasta: today }); }}>
+                Hoy
+              </Button>
+              <Button size="small" variant="text" sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }} onClick={() => changeFilters({ fecha_desde: null, fecha_hasta: null })}>
+                Todas las fechas
+              </Button>
+            </Stack>
+          )}
+          </Stack>
+          {activeTab === 'movements' && dateRangeError && (
+            <Alert severity="warning" aria-label="Rango de fechas inválido" sx={{ mx: 2, mb: 1.5 }}>
+              {dateRangeError} Corrige Desde/Hasta o selecciona Todas las fechas.
+            </Alert>
+          )}
           <Box sx={{ px: 2, pb: 1 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
             <Typography variant="body2" color="text.secondary">
@@ -874,7 +957,7 @@ function PiecesKardexWorkspace({ can }) {
               variant="outlined"
               startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />}
               onClick={() => downloadExport(activeTab)}
-              disabled={exportState === 'loading'}
+              disabled={exportState === 'loading' || Boolean(dateRangeError)}
               aria-label={exportState === 'loading' ? 'Generando descarga de Excel' : `Descargar ${activeTab === 'movements' ? 'movimientos' : 'saldos'} en Excel`}
             >
               {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
@@ -906,6 +989,7 @@ function PiecesKardexWorkspace({ can }) {
           <Divider />
           <TablePagination
           component="div"
+          disabled={Boolean(dateRangeError)}
           count={pageMeta.total}
           page={page}
           onPageChange={(_event, nextPage) => {

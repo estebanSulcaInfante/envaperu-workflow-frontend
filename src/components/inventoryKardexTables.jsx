@@ -17,6 +17,9 @@ const number = (value) => Number(value || 0);
 const inventoryUnit = (item) =>
   item?.unidad || item?.unidad_inventario || item?.articulo?.unidad_inventario || item?.articulo?.unidad || 'UN';
 const displayDate = (value) => (value ? new Date(value).toLocaleString('es-PE') : '—');
+const displayMovementDate = (value) => (value
+  ? new Date(value).toLocaleString('es-PE', { timeZone: 'America/Lima' })
+  : '—');
 const movementType = (value) => String(value || '—').replaceAll('_', ' ');
 const COLOR_HEX = /^#[\da-f]{3}(?:[\da-f]{3})?$/i;
 const identity = (value) => (String(value || '').trim() || 'Sin registro');
@@ -329,7 +332,7 @@ export function MovementGrid({
                       sx={{ mb: 0.25, maxWidth: '100%', height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal' } }}
                     />
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                      {displayDate(item.created_at)}
+                      {displayMovementDate(item.created_at)}
                     </Typography>
                     {showPieceMetadata ? (
                       <>
@@ -429,7 +432,7 @@ export function MovementGrid({
         <TableBody>
           {items.map((item) => (
             <TableRow key={`${item.unidad || inventoryUnit(item)}-${item.id}`}>
-              <TableCell sx={{ whiteSpace: 'nowrap' }}>{displayDate(item.created_at)}</TableCell>
+              <TableCell sx={{ whiteSpace: 'nowrap' }}>{displayMovementDate(item.created_at)}</TableCell>
               {showPieceMetadata ? (
                 <>
                   <TableCell sx={{ minWidth: 240 }}>
