@@ -93,10 +93,12 @@ const pageFrom = (payload, fallbackLength = 0) =>
     limit: 25,
   };
 
-const formatKg = (value) => `${number(value).toLocaleString('es-PE', {
+const formatKgNumber = (value) => number(value).toLocaleString('es-PE', {
   minimumFractionDigits: 3,
   maximumFractionDigits: 3,
-})} KG`;
+});
+
+const formatKg = (value) => `${formatKgNumber(value)} KG`;
 
 const formatDate = (value) => value
   ? new Date(value).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
@@ -268,10 +270,10 @@ function InitialInventoryView() {
           <Table size="small" aria-label="Resumen por zona" sx={{ width: '100%', tableLayout: { xs: 'fixed', sm: 'auto' } }}>
             <TableHead><TableRow><TableCell sx={{ ...summaryCellSx, width: { xs: '43%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Zona</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '13%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Mangas</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Histórico kg</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Disponible kg</TableCell></TableRow></TableHead>
             <TableBody>
-              {summaryByZone.map((row) => <TableRow key={row.key}><TableCell sx={{ ...summaryCellSx, overflowWrap: 'anywhere' }}>{row.label}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{row.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKg(row.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKg(row.available)}</TableCell></TableRow>)}
+              {summaryByZone.map((row) => <TableRow key={row.key}><TableCell sx={{ ...summaryCellSx, overflowWrap: 'anywhere' }}>{row.label}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{row.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKgNumber(row.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKgNumber(row.available)}</TableCell></TableRow>)}
               {summaryByZone.length === 0 && <TableRow><TableCell colSpan={4}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
             </TableBody>
-            <TableFooter><TableRow><TableCell sx={{ ...summaryCellSx, fontWeight: 850 }}>Total</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{totals.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKg(totals.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKg(totals.available)}</TableCell></TableRow></TableFooter>
+            <TableFooter><TableRow><TableCell sx={{ ...summaryCellSx, fontWeight: 850 }}>Total</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{totals.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKgNumber(totals.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKgNumber(totals.available)}</TableCell></TableRow></TableFooter>
           </Table>
         </TableContainer>
       </Paper>
