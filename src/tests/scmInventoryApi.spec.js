@@ -12,6 +12,7 @@ vi.mock('../services/scmEngineeringApi', () => ({
 import {
   explorarSaldosInventarioScm,
   exportarKardexPiezasScm,
+  obtenerInventarioInicialPiezasScm,
   listarMovimientosInventarioScm,
 } from '../services/scmInventoryApi';
 
@@ -75,6 +76,14 @@ describe('explorador paginado del Kardex', () => {
       headers: { 'X-Actor-Id': '8' },
       responseType: 'blob',
       signal,
+    });
+  });
+
+  it('consulta el inventario inicial de piezas por habitación con autorización de lectura', async () => {
+    await obtenerInventarioInicialPiezasScm();
+
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/inventario-inicial', {
+      headers: { 'X-Actor-Id': '8' },
     });
   });
 });

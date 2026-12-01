@@ -39,6 +39,10 @@ export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
   };
 };
 
+export const obtenerInventarioInicialPiezasScm = () => data(
+  () => api.get('/scm/v1/inventario/kardex-piezas/inventario-inicial', config()),
+);
+
 export const registrarMovimientoInventarioScm = (payload) => data(
   () => api.post('/scm/v1/inventario/movimientos', payload, config(true)),
 );

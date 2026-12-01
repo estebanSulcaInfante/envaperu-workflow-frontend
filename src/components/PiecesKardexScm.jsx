@@ -2,6 +2,7 @@ import {
   Alert,
   Box,
   Button,
+  Chip,
   CircularProgress,
   Divider,
   FormControl,
@@ -13,6 +14,13 @@ import {
   Stack,
   Tab,
   TablePagination,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableFooter,
+  TableRow,
   Tabs,
   TextField,
   Typography,
@@ -29,6 +37,7 @@ import {
   explorarSaldosInventarioScm,
   exportarKardexPiezasScm,
   listarMovimientosInventarioScm,
+  obtenerInventarioInicialPiezasScm,
 } from '../services/scmInventoryApi';
 import { mensajeErrorScm } from '../services/scmEngineeringApi';
 import { obtenerResumenInventarioScm } from '../services/scmWarehouseOperationsApi';
@@ -53,6 +62,7 @@ const DEFAULT_FILTERS = {
   limit: 25,
 };
 const AVAILABILITY_FILTERS = ['TODOS', 'CON_EXISTENCIA', 'LIBRE', 'RESERVADO', 'NO_DISPONIBLE'];
+const PENDING_ZONE = '__PENDIENTE__';
 
 const readUrlFilters = (params) => {
   const tab = params.get('tab') === 'movements' ? 'movements' : 'balances';
@@ -82,6 +92,210 @@ const pageFrom = (payload, fallbackLength = 0) =>
     next_cursor: null,
     limit: 25,
   };
+
+const formatKg = (value) => `${number(value).toLocaleString('es-PE', {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+})} KG`;
+
+const formatDate = (value) => value
+  ? new Date(value).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
+  : 'Sin registro';
+
+const initialZoneKey = (item) => item?.zona_codigo || PENDING_ZONE;
+
+const initialZoneLabel = (item) => item?.zona || (item?.zona_codigo ? item.zona_codigo : 'Zona por confirmar');
+
+const CUSTODY_LABELS = {
+  RETIRADA_ARMADO: 'Salida a Armado',
+  DISPONIBLE_PRODUCCION: 'Disponible',
+  EN_PRODUCCION: 'En producción',
+  RECIBIDA_ALMACEN: 'Recibida en almacén',
+  ALMACENADA_CONTROLADA: 'Almacenada y controlada',
+  RESERVADA: 'Reservada',
+  REPESADA_PENDIENTE_RECEPCION: 'Repesaje pendiente de recepción',
+  PENDIENTE_CALIDAD: 'Pendiente de Calidad',
+  PENDIENTE_VERIFICACION: 'Pendiente de verificación',
+  REVERSADA: 'Reversada',
+};
+
+const custodyLabel = (item) => {
+  const raw = item?.custodia || item?.estado || item?.estado_logistico;
+  if (!raw) return 'No informado';
+  const key = String(raw).toLocaleUpperCase('es');
+  return CUSTODY_LABELS[key] || String(raw).replaceAll('_', ' ').toLocaleLowerCase('es').replace(/^./, (letter) => letter.toUpperCase());
+};
+
+const isArmadoCustody = (item) => String(item?.custodia || item?.estado || item?.estado_logistico || '')
+  .toLocaleUpperCase('es').includes('ARMAD');
+
+const isAvailableCustody = (item) => !isArmadoCustody(item) && (
+  String(item?.custodia || item?.estado || item?.estado_logistico || '').toLocaleUpperCase('es').includes('DISPON')
+  || Number(item?.disponible_kg || 0) > 0
+);
+
+const summaryCellSx = {
+  px: { xs: 0.75, sm: 2 },
+  py: { xs: 0.75, sm: 1 },
+  fontSize: { xs: '0.72rem', sm: '0.875rem' },
+  lineHeight: 1.2,
+};
+
+const itemSearchText = (item) => [
+  item?.manga, item?.of, item?.ot, item?.pieza, item?.color, item?.zona_codigo,
+  item?.zona, item?.custodia, item?.estado,
+].filter(Boolean).join(' ').toLocaleLowerCase('es');
+
+function InitialInventoryView() {
+  const [items, setItems] = useState([]);
+  const [zones, setZones] = useState([]);
+  const [pending, setPending] = useState([]);
+  const [query, setQuery] = useState('');
+  const [zoneFilter, setZoneFilter] = useState('TODAS');
+  const [status, setStatus] = useState('loading');
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setStatus('loading');
+    setError('');
+    try {
+      const payload = await obtenerInventarioInicialPiezasScm();
+      setItems(Array.isArray(payload?.items) ? payload.items : []);
+      setZones(Array.isArray(payload?.zonas) ? payload.zonas : []);
+      setPending(Array.isArray(payload?.pendientes) ? payload.pendientes : []);
+      setStatus('ready');
+    } catch (cause) {
+      setError(mensajeErrorScm(cause, 'No se pudo cargar el inventario inicial por habitación.'));
+      setStatus('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => { active = false; };
+  }, [load]);
+
+  const zonesWithPending = useMemo(() => {
+    const known = new Map(zones.filter((zone) => zone?.codigo).map((zone) => [zone.codigo, zone]));
+    [...items, ...pending].forEach((item) => {
+      const code = item?.zona_codigo;
+      if (code && !known.has(code)) known.set(code, { codigo: code, nombre: item.zona || code });
+    });
+    return [...known.values()].sort((left, right) => String(left.nombre).localeCompare(String(right.nombre), 'es'));
+  }, [items, pending, zones]);
+
+  const matches = useCallback((item) => (
+    (zoneFilter === 'TODAS' || initialZoneKey(item) === zoneFilter)
+    && (!query.trim() || itemSearchText(item).includes(query.trim().toLocaleLowerCase('es')))
+  ), [query, zoneFilter]);
+  const visibleItems = useMemo(() => items.filter(matches), [items, matches]);
+  const visiblePending = useMemo(() => pending.filter(matches), [matches, pending]);
+  const summaryByZone = useMemo(() => {
+    const grouped = new Map();
+    visibleItems.forEach((item) => {
+      const key = initialZoneKey(item);
+      const current = grouped.get(key) || { key, label: initialZoneLabel(item), count: 0, historic: 0, available: 0 };
+      current.count += 1;
+      current.historic += number(item.neto_kg);
+      current.available += number(item.disponible_kg);
+      grouped.set(key, current);
+    });
+    return [...grouped.values()].sort((left, right) => left.label.localeCompare(right.label, 'es'));
+  }, [visibleItems]);
+  const availableCount = visibleItems.filter(isAvailableCustody).length;
+  const armadoCount = visibleItems.filter(isArmadoCustody).length;
+  const totals = useMemo(() => summaryByZone.reduce((result, row) => ({
+    count: result.count + row.count,
+    historic: result.historic + row.historic,
+    available: result.available + row.available,
+  }), { count: 0, historic: 0, available: 0 }), [summaryByZone]);
+
+  if (status === 'loading') {
+    return (
+      <Stack spacing={2.5}>
+        <PageHeader title="Inventario inicial por habitación" description="La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados." />
+        <Alert severity="info" role="status" aria-label="Cargando inventario inicial">Cargando inventario inicial…</Alert>
+      </Stack>
+    );
+  }
+
+  if (status === 'error') {
+    return (
+      <Stack spacing={2.5}>
+        <PageHeader title="Inventario inicial por habitación" description="La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados." />
+        <Alert severity="error" action={<Button color="inherit" onClick={load}>Reintentar</Button>}>{error}</Alert>
+        <Button component={RouterLink} to="/almacen/kardex-piezas" variant="outlined" sx={{ alignSelf: 'flex-start' }}>Volver a Inventario de piezas y WIP</Button>
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack spacing={2.5}>
+      <PageHeader
+        title="Inventario inicial por habitación"
+        description="La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados."
+        actions={<Button component={RouterLink} to="/almacen/kardex-piezas" variant="outlined">Volver a Inventario de piezas y WIP</Button>}
+      />
+      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Buscar manga, pieza u orden"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            sx={{ flex: 2 }}
+          />
+          <FormControl size="small" sx={{ minWidth: { md: 280 } }}>
+            <InputLabel id="initial-zone-label">Zona de referencia</InputLabel>
+            <Select labelId="initial-zone-label" label="Zona de referencia" value={zoneFilter} onChange={(event) => setZoneFilter(event.target.value)}>
+              <MenuItem value="TODAS">Todas las zonas</MenuItem>
+              <MenuItem value={PENDING_ZONE}>Zona por confirmar</MenuItem>
+              {zonesWithPending.map((zone) => <MenuItem key={zone.codigo} value={zone.codigo}>{zone.nombre}</MenuItem>)}
+            </Select>
+          </FormControl>
+        </Stack>
+      </Paper>
+      <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
+        <Box sx={{ p: 2, pb: 1 }}>
+          <Typography component="h2" variant="h6" fontWeight={850}>Resumen por zona</Typography>
+          <Typography variant="body2" color="text.secondary">{visibleItems.length} {visibleItems.length === 1 ? 'manga' : 'mangas'} en la consulta · {availableCount} {availableCount === 1 ? 'disponible' : 'disponibles'} · {armadoCount} {armadoCount === 1 ? 'salida' : 'salidas'} a Armado. Las piezas informadas sin pesaje se muestran aparte.</Typography>
+        </Box>
+        <TableContainer>
+          <Table size="small" aria-label="Resumen por zona" sx={{ width: '100%', tableLayout: { xs: 'fixed', sm: 'auto' } }}>
+            <TableHead><TableRow><TableCell sx={{ ...summaryCellSx, width: { xs: '43%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Zona</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '13%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Mangas</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Histórico kg</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Disponible kg</TableCell></TableRow></TableHead>
+            <TableBody>
+              {summaryByZone.map((row) => <TableRow key={row.key}><TableCell sx={{ ...summaryCellSx, overflowWrap: 'anywhere' }}>{row.label}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{row.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKg(row.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKg(row.available)}</TableCell></TableRow>)}
+              {summaryByZone.length === 0 && <TableRow><TableCell colSpan={4}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
+            </TableBody>
+            <TableFooter><TableRow><TableCell sx={{ ...summaryCellSx, fontWeight: 850 }}>Total</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{totals.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKg(totals.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKg(totals.available)}</TableCell></TableRow></TableFooter>
+          </Table>
+        </TableContainer>
+      </Paper>
+      {visiblePending.length > 0 && (
+        <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
+          <Box sx={{ p: 2, pb: 1 }}><Typography component="h2" variant="h6" fontWeight={850}>Piezas informadas sin pesaje</Typography><Typography variant="body2" color="text.secondary">No cuentan como manga ni como kilos hasta que exista un pesaje.</Typography></Box>
+          <TableContainer><Table size="small" aria-label="Piezas informadas sin pesaje"><TableHead><TableRow><TableCell>Pieza</TableCell><TableCell>OF / OT</TableCell><TableCell>Zona</TableCell></TableRow></TableHead><TableBody>{visiblePending.map((item, index) => <TableRow key={`${item.pieza}-${item.of}-${item.ot}-${index}`}><TableCell>{item.pieza || 'Sin pieza'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{initialZoneLabel(item)}</TableCell></TableRow>)}</TableBody></Table></TableContainer>
+        </Paper>
+      )}
+      <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
+        <Box sx={{ p: 2, pb: 1 }}><Typography component="h2" variant="h6" fontWeight={850}>Detalle por manga</Typography></Box>
+        <TableContainer sx={{ maxWidth: '100%', overflowX: 'auto' }}>
+          <Table size="small" aria-label="Detalle por manga" sx={{ minWidth: 1120 }}>
+            <TableHead><TableRow><TableCell>Manga</TableCell><TableCell>OF / OT</TableCell><TableCell>Pieza / color</TableCell><TableCell>Fecha de pesaje</TableCell><TableCell>Histórico kg</TableCell><TableCell>Disponible kg</TableCell><TableCell>Estado / custodia</TableCell><TableCell>Zona de referencia</TableCell></TableRow></TableHead>
+            <TableBody>
+              {visibleItems.map((item, index) => <TableRow key={`${item.manga || 'manga'}-${index}`}><TableCell sx={{ fontWeight: 750 }}>{item.manga || 'Sin ID'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{[item.pieza, item.color].filter(Boolean).join(' · ') || 'Sin pieza/color'}</TableCell><TableCell>{formatDate(item.fecha_pesaje)}</TableCell><TableCell>{formatKg(item.neto_kg)}</TableCell><TableCell>{formatKg(item.disponible_kg)}</TableCell><TableCell><Chip size="small" label={custodyLabel(item)} color={isAvailableCustody(item) ? 'success' : 'default'} /></TableCell><TableCell>{initialZoneLabel(item)}</TableCell></TableRow>)}
+              {visibleItems.length === 0 && <TableRow><TableCell colSpan={8}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Paper>
+    </Stack>
+  );
+}
 
 const summarize = (summary) => {
   const candidates = summary?.piezas_kg || summary?.piezas_wip || [];
@@ -183,6 +397,7 @@ function PiecesKardexWorkspace({ can }) {
     limit: rowsPerPage,
   } = readUrlFilters(searchParams);
   const urlKey = searchParams.toString();
+  const initialView = searchParams.get('vista') === 'inventario-inicial';
   const [draft, setDraft] = useState(null);
   const query = draft?.urlKey === urlKey ? draft.value : debouncedQuery;
   const queryTimer = useRef(null);
@@ -274,6 +489,7 @@ function PiecesKardexWorkspace({ can }) {
   useEffect(() => () => globalThis.clearTimeout(queryTimer.current), [urlKey]);
 
   useEffect(() => {
+    if (initialView) return undefined;
     let active = true;
     obtenerResumenInventarioScm(PIECES_QUERY)
       .then((data) => {
@@ -290,9 +506,10 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [refreshVersion]);
+  }, [initialView, refreshVersion]);
 
   useEffect(() => {
+    if (initialView) return undefined;
     let active = true;
     const requestParams = {
       ...PIECES_QUERY,
@@ -331,7 +548,7 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [activeTab, availability, cursor, debouncedQuery, location, requestKey, refreshVersion, rowsPerPage, sort]);
+  }, [activeTab, availability, cursor, debouncedQuery, initialView, location, requestKey, refreshVersion, rowsPerPage, sort]);
 
   const totals = useMemo(() => summarize(summary), [summary]);
   const locationOptions = useMemo(() => {
@@ -369,6 +586,8 @@ function PiecesKardexWorkspace({ can }) {
       updateUrl({ q: value.trim() });
     }, 250);
   };
+
+  if (initialView) return <InitialInventoryView />;
 
   if (summaryBusy && busy && !error) {
     return (
@@ -416,6 +635,9 @@ function PiecesKardexWorkspace({ can }) {
             Revisión de faltantes
           </Button>
         )}
+        <Button component={RouterLink} to="/almacen/kardex-piezas?vista=inventario-inicial" variant="text" size="small">
+          Inventario inicial por habitación
+        </Button>
         <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 520 }}>
           Al cerrar un conteo completo se solicita la revisión. La aprobación registra el ajuste en el Kardex.
         </Typography>

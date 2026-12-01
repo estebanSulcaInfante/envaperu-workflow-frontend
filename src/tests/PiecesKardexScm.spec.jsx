@@ -8,6 +8,7 @@ import PiecesKardexScm from '../components/PiecesKardexScm';
 const inventoryApi = vi.hoisted(() => ({
   explorarSaldosInventarioScm: vi.fn(),
   exportarKardexPiezasScm: vi.fn(),
+  obtenerInventarioInicialPiezasScm: vi.fn(),
   listarMovimientosInventarioScm: vi.fn(),
 }));
 const warehouseApi = vi.hoisted(() => ({
@@ -53,6 +54,56 @@ describe('Kardex especializado de piezas y WIP', () => {
     });
     inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage());
     inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [] });
+    inventoryApi.obtenerInventarioInicialPiezasScm.mockResolvedValue({ items: [], zonas: [] });
+  });
+
+  it('ofrece un permalink al inventario inicial sin consultarlo mientras la vista principal sigue abierta', async () => {
+    renderView();
+
+    expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Inventario inicial por habitación' }))
+      .toHaveAttribute('href', '/almacen/kardex-piezas?vista=inventario-inicial');
+    expect(inventoryApi.obtenerInventarioInicialPiezasScm).not.toHaveBeenCalled();
+  });
+
+  it('carga el inventario inicial sólo al abrir el permalink, filtra por zona y separa histórico de disponible', async () => {
+    inventoryApi.obtenerInventarioInicialPiezasScm.mockResolvedValue({
+      items: [
+        {
+          manga: 'M-001', of: 'OF-10', ot: 'OT-20', pieza: 'Asa', color: 'Azul',
+          fecha_pesaje: '2026-11-30T14:00:00Z', neto_kg: '12.500', disponible_kg: '10.000',
+          custodia: 'Producción', zona_codigo: 'Z1', zona: 'Almacén de piezas general', estado: 'DISPONIBLE',
+        },
+        {
+          manga: 'M-002', of: 'OF-11', ot: 'OT-21', pieza: 'Cuerpo', color: 'Rojo',
+          fecha_pesaje: '2026-11-29T14:00:00Z', neto_kg: '8.000', disponible_kg: '8.000',
+          custodia: 'Armado', zona_codigo: null, zona: null, estado: 'EN_CUSTODIA',
+        },
+      ],
+      zonas: [
+        { codigo: 'Z1', nombre: 'Almacén de piezas general' },
+        { codigo: 'Z2', nombre: 'Almacén de armado · 2.º piso' },
+      ],
+      pendientes: [{ pieza: 'Tapa', of: 'OF-12', zona_codigo: 'Z1', zona: 'Almacén de piezas general' }],
+    });
+
+    renderView('/almacen/kardex-piezas?vista=inventario-inicial');
+
+    expect(await screen.findByRole('heading', { name: 'Inventario inicial por habitación' })).toBeVisible();
+    expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('M-001')).toBeVisible();
+    expect(screen.getAllByText('12.500 KG').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('10.000 KG').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Zona por confirmar').length).toBeGreaterThan(0);
+    expect(screen.getByText('Resumen por zona')).toBeVisible();
+    expect(screen.getByText('Piezas informadas sin pesaje')).toBeVisible();
+    expect(screen.getByText('Tapa')).toBeVisible();
+    expect(screen.getByText('Producción')).toBeVisible();
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Zona de referencia' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Almacén de piezas general' }));
+    expect(screen.getByText('M-001')).toBeVisible();
+    expect(screen.queryByText('M-002')).not.toBeInTheDocument();
   });
 
   it('consulta sólo PIEZAS_WIP en KG, inicia en saldos y no envía scope', async () => {
