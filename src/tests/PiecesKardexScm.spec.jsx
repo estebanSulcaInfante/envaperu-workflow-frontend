@@ -8,7 +8,7 @@ import PiecesKardexScm from '../components/PiecesKardexScm';
 const inventoryApi = vi.hoisted(() => ({
   explorarSaldosInventarioScm: vi.fn(),
   exportarKardexPiezasScm: vi.fn(),
-  obtenerInventarioInicialPiezasScm: vi.fn(),
+  obtenerInventarioPiezasScm: vi.fn(),
   listarMovimientosInventarioScm: vi.fn(),
 }));
 const warehouseApi = vi.hoisted(() => ({
@@ -39,7 +39,6 @@ const balancePage = (items = []) => ({
   page: { total: items.length, has_more: false, next_cursor: null, limit: 25 },
   as_of: '2026-11-30T16:00:00Z',
 });
-
 describe('Kardex especializado de piezas y WIP', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -56,19 +55,19 @@ describe('Kardex especializado de piezas y WIP', () => {
     });
     inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage());
     inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [] });
-    inventoryApi.obtenerInventarioInicialPiezasScm.mockResolvedValue({ items: [], zonas: [] });
+    inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({ items: [], zonas: [] });
   });
 
   it('mantiene disponible la pestaña de inventario inicial sin consultarlo mientras la vista principal sigue abierta', async () => {
     renderView();
 
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    expect(screen.getByRole('tab', { name: 'Inventario inicial por habitación' })).toBeVisible();
-    expect(inventoryApi.obtenerInventarioInicialPiezasScm).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: 'Inventario por habitación' })).toBeVisible();
+    expect(inventoryApi.obtenerInventarioPiezasScm).not.toHaveBeenCalled();
   });
 
   it('carga el inventario inicial sólo al abrir el permalink, filtra por zona y separa histórico de disponible', async () => {
-    inventoryApi.obtenerInventarioInicialPiezasScm.mockResolvedValue({
+    inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({
       items: [
         {
           manga: 'M-001', of: 'OF-10', ot: 'OT-20', pieza: 'Asa', color: 'Azul',
@@ -90,8 +89,8 @@ describe('Kardex especializado de piezas y WIP', () => {
 
     renderView('/almacen/kardex-piezas?vista=inventario-inicial');
 
-    expect(await screen.findByRole('heading', { name: 'Inventario inicial por habitación' })).toBeVisible();
-    expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('heading', { name: 'Inventario por habitación' })).toBeVisible();
+    expect(inventoryApi.obtenerInventarioPiezasScm).toHaveBeenCalledTimes(1);
     expect(screen.getByText('M-001')).toBeVisible();
     expect(screen.getAllByText('12.500 KG').length).toBeGreaterThan(0);
     expect(screen.getAllByText('10.000 KG').length).toBeGreaterThan(0);
@@ -113,9 +112,8 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Saldos/i })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Movimientos de Kardex/i })).toBeVisible();
-    expect(screen.getByRole('tab', { name: /Inventario inicial por habitación/i })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeVisible();
-    expect(screen.getByText(/Excel incluye todos los saldos y movimientos de piezas y WIP/i)).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Inventario por habitación/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/Integra las mangas del conteo y la precarga histórica/i)).toBeVisible();
     expect(inventoryApi.explorarSaldosInventarioScm).not.toHaveBeenCalled();
     expect(inventoryApi.listarMovimientosInventarioScm).not.toHaveBeenCalled();
   });
@@ -125,10 +123,10 @@ describe('Kardex especializado de piezas y WIP', () => {
 
     const search = await screen.findByLabelText('Buscar pieza o WIP');
     await userEvent.type(search, 'asa');
-    await userEvent.click(screen.getByRole('tab', { name: /Inventario inicial por habitación/i }));
+    await userEvent.click(screen.getByRole('tab', { name: /Inventario por habitación/i }));
 
-    expect(await screen.findByRole('heading', { name: 'Inventario inicial por habitación' })).toBeVisible();
-    expect(screen.getByTestId('location-search')).toHaveTextContent('q=asa&vista=inventario-inicial');
+    expect(await screen.findByRole('heading', { name: 'Inventario por habitación' })).toBeVisible();
+    expect(screen.getByTestId('location-search')).toHaveTextContent('q=asa&vista=inventario');
   });
 
   it('conecta cada pestaña con su panel mediante ARIA', async () => {
@@ -141,33 +139,32 @@ describe('Kardex especializado de piezas y WIP', () => {
   });
 
   it('conserva la navegación y el Excel si falla el inventario inicial, y permite reintentar', async () => {
-    inventoryApi.obtenerInventarioInicialPiezasScm
+    inventoryApi.obtenerInventarioPiezasScm
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce({ items: [], zonas: [] });
 
     renderView('/almacen/kardex-piezas?vista=inventario-inicial');
 
-    expect(await screen.findByText(/No se pudo cargar el inventario inicial/i)).toBeVisible();
+    expect(await screen.findByText(/No se pudo cargar el inventario/i)).toBeVisible();
     expect(screen.getByRole('tab', { name: /Saldos/i })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Movimientos de Kardex/i })).toBeVisible();
-    expect(screen.getByRole('tab', { name: /Inventario inicial por habitación/i })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Inventario por habitación/i })).toHaveAttribute('aria-selected', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
-    await waitFor(() => expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(inventoryApi.obtenerInventarioPiezasScm).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('Resumen por zona')).toBeVisible();
   });
 
   it('ignora una respuesta tardía de inventario inicial después de Actualizar', async () => {
     let resolveFirst;
     const firstResponse = new Promise((resolve) => { resolveFirst = resolve; });
-    inventoryApi.obtenerInventarioInicialPiezasScm
+    inventoryApi.obtenerInventarioPiezasScm
       .mockReturnValueOnce(firstResponse)
       .mockResolvedValueOnce({ items: [{ manga: 'M-NEW', zona_codigo: 'Z1', zona: 'Zona nueva', neto_kg: '1', disponible_kg: '1' }], zonas: [] });
 
     renderView('/almacen/kardex-piezas?vista=inventario-inicial');
-    await waitFor(() => expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(inventoryApi.obtenerInventarioPiezasScm).toHaveBeenCalledTimes(1));
     await userEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
-    await waitFor(() => expect(inventoryApi.obtenerInventarioInicialPiezasScm).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(inventoryApi.obtenerInventarioPiezasScm).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('M-NEW')).toBeVisible();
 
     resolveFirst({ items: [{ manga: 'M-OLD', zona_codigo: 'Z1', zona: 'Zona vieja', neto_kg: '9', disponible_kg: '9' }], zonas: [] });
@@ -326,7 +323,50 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByTestId('kardex-color-swatch-#0A0')).toBeVisible();
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: /Descargar .*Excel|Exportar a Excel/i })).toBeVisible();
+  });
+
+  it('descarga la tabla de movimientos con sus filtros activos', async () => {
+    inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'movimientos.xlsx' });
+    renderView('/almacen/kardex-piezas?tab=movements&q=asa&ubicacion=PZ-A1');
+    await screen.findByRole('tab', { name: /Movimientos de Kardex/i });
+    await userEvent.click(screen.getByRole('button', { name: /Descargar .*Excel/i }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith(undefined, expect.objectContaining({
+      params: expect.objectContaining({ tabla: 'movimientos', q: 'asa', ubicacion: 'PZ-A1', kardex: 'PIEZAS_WIP', unidad: 'KG' }),
+    })));
+  });
+
+  it('filtra localmente la tabla integrada y exporta sólo la zona elegida', async () => {
+    inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({ items: [
+      { manga: 'M-Z1', zona_codigo: 'Z1', zona: 'Almacén general', neto_kg: '4', disponible_kg: '4', origen: 'Conteo C66', estado_nombre: 'Inventariada', custodia_nombre: 'Salida a Armado' },
+      { manga: 'M-Z2', zona_codigo: 'Z2', zona: 'Tercer piso', neto_kg: '5', disponible_kg: '5', origen: 'Precarga histórica' },
+    ], zonas: [{ codigo: 'Z1', nombre: 'Almacén general' }, { codigo: 'Z2', nombre: 'Tercer piso' }] });
+    inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'inventario.xlsx' });
+    renderView('/almacen/kardex-piezas?vista=inventario');
+    expect(await screen.findByText('M-Z1')).toBeVisible();
+    expect(screen.getByText('Inventariada')).toBeVisible();
+    expect(screen.getByText('Salida a Armado')).toBeVisible();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Zona de referencia' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Tercer piso' }));
+    expect(screen.queryByText('M-Z1')).not.toBeInTheDocument();
+    expect(screen.getByText('M-Z2')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /Descargar inventario en Excel/i }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith(undefined, expect.objectContaining({
+      params: expect.objectContaining({ tabla: 'inventario', zona: 'Z2' }),
+    })));
+  });
+
+  it('reintenta inventario con la misma búsqueda después de un error', async () => {
+    inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({ items: [{ manga: 'M-RETRY', zona_codigo: 'Z1', zona: 'Almacén general', neto_kg: '4', disponible_kg: '4' }], zonas: [{ codigo: 'Z1', nombre: 'Almacén general' }] });
+    inventoryApi.exportarKardexPiezasScm.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ blob: new Blob(['xlsx']), filename: 'inventario.xlsx' });
+    renderView('/almacen/kardex-piezas?vista=inventario');
+    expect(await screen.findByText('M-RETRY')).toBeVisible();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Buscar manga, pieza u orden' }), 'M-RETRY');
+    await userEvent.click(screen.getByRole('button', { name: /Descargar inventario en Excel/i }));
+    expect(await screen.findByRole('alert', { name: /Error de exportación/i })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /Reintentar exportación/i }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledTimes(2));
+    expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenLastCalledWith(undefined, expect.objectContaining({ params: expect.objectContaining({ tabla: 'inventario', q: 'M-RETRY' }) }));
   });
 
   it('descarga todas las piezas y WIP con un solo clic, sin filtros de consulta', async () => {
@@ -337,11 +377,11 @@ describe('Kardex especializado de piezas y WIP', () => {
 
     renderView('/almacen/kardex-piezas?q=asa&ubicacion=PZ-A1&disponibilidad=LIBRE&ordenar=LIBRE_DESC&limite=50');
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Descargar .*Excel|Exportar a Excel/i }));
 
     await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith(undefined, expect.objectContaining({ signal: expect.any(AbortSignal) })));
     expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Excel descargado: todas las piezas y WIP.')).toBeVisible();
+    expect(screen.getByText('Excel descargado: saldos.')).toBeVisible();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(linkClick).toHaveBeenCalled();
     expect(createObjectURL).toHaveBeenCalled();
@@ -356,12 +396,12 @@ describe('Kardex especializado de piezas y WIP', () => {
     inventoryApi.exportarKardexPiezasScm.mockReturnValue(new Promise((_, reject) => { rejectExport = reject; }));
     renderView();
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Descargar .*Excel|Exportar a Excel/i }));
     expect(await screen.findByRole('status')).toHaveTextContent('Preparando el Excel');
     expect(screen.getByRole('button', { name: /Generando/i })).toBeDisabled();
     rejectExport(new Error('offline'));
     expect(await screen.findByRole('alert', { name: /Error de exportación/i })).toHaveTextContent(/No se pudo descargar el Excel/i);
-    expect(screen.getByRole('button', { name: /Exportar a Excel/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Descargar .*Excel|Exportar a Excel/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Reintentar exportación/i })).toBeEnabled();
   });
 
@@ -372,7 +412,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const view = renderView();
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Descargar .*Excel|Exportar a Excel/i }));
     expect(await screen.findByRole('status')).toHaveTextContent('Preparando el Excel');
     view.unmount();
     resolveExport({ blob: new Blob(['old actor']), filename: 'old.xlsx' });

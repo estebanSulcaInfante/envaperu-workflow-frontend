@@ -29,6 +29,7 @@ export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
   if (piezaId !== null && piezaId !== undefined && piezaId !== '') {
     request.params = { pieza_id: piezaId };
   }
+  if (options.params) request.params = { ...(request.params || {}), ...options.params };
   const response = await api.get('/scm/v1/inventario/kardex-piezas/exportar', request);
   const disposition = response.headers?.['content-disposition'] || '';
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
@@ -39,9 +40,12 @@ export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
   };
 };
 
-export const obtenerInventarioInicialPiezasScm = () => data(
-  () => api.get('/scm/v1/inventario/kardex-piezas/inventario-inicial', config()),
+export const obtenerInventarioPiezasScm = (params = {}) => data(
+  () => api.get('/scm/v1/inventario/kardex-piezas/inventario', { ...config(), params }),
 );
+
+// Alias para conservar compatibilidad con consumidores anteriores.
+export const obtenerInventarioInicialPiezasScm = (params = {}) => obtenerInventarioPiezasScm(params);
 
 export const registrarMovimientoInventarioScm = (payload) => data(
   () => api.post('/scm/v1/inventario/movimientos', payload, config(true)),

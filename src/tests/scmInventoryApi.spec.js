@@ -13,6 +13,7 @@ import {
   explorarSaldosInventarioScm,
   exportarKardexPiezasScm,
   obtenerInventarioInicialPiezasScm,
+  obtenerInventarioPiezasScm,
   listarMovimientosInventarioScm,
 } from '../services/scmInventoryApi';
 
@@ -79,11 +80,20 @@ describe('explorador paginado del Kardex', () => {
     });
   });
 
-  it('consulta el inventario inicial de piezas por habitación con autorización de lectura', async () => {
-    await obtenerInventarioInicialPiezasScm();
+  it('consulta el inventario de piezas por habitación con autorización de lectura', async () => {
+    await obtenerInventarioPiezasScm({ q: 'asa', zona: 'Z1' });
 
-    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/inventario-inicial', {
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/inventario', {
       headers: { 'X-Actor-Id': '8' },
+      params: { q: 'asa', zona: 'Z1' },
+    });
+  });
+
+  it('conserva el alias histórico para la vista de inventario', async () => {
+    await obtenerInventarioInicialPiezasScm();
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/inventario', {
+      headers: { 'X-Actor-Id': '8' },
+      params: {},
     });
   });
 });

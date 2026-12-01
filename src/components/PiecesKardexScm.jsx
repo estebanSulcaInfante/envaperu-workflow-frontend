@@ -37,7 +37,7 @@ import {
   explorarSaldosInventarioScm,
   exportarKardexPiezasScm,
   listarMovimientosInventarioScm,
-  obtenerInventarioInicialPiezasScm,
+  obtenerInventarioPiezasScm,
 } from '../services/scmInventoryApi';
 import { mensajeErrorScm } from '../services/scmEngineeringApi';
 import { obtenerResumenInventarioScm } from '../services/scmWarehouseOperationsApi';
@@ -100,6 +100,9 @@ const formatKgNumber = (value) => number(value).toLocaleString('es-PE', {
 
 const formatKg = (value) => `${formatKgNumber(value)} KG`;
 
+const formatKgMaybe = (value) => value === null || value === undefined || value === '' ? 'Sin pesaje' : formatKg(value);
+const formatRepesaje = (value) => value === null || value === undefined || value === '' ? 'Sin repesaje' : formatKg(value);
+
 const formatDate = (value) => value
   ? new Date(value).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
   : 'Sin registro';
@@ -122,19 +125,27 @@ const CUSTODY_LABELS = {
 };
 
 const custodyLabel = (item) => {
-  const raw = item?.custodia || item?.estado || item?.estado_logistico;
+  const raw = item?.custodia_nombre || item?.custodia || item?.estado_logistico;
   if (!raw) return 'No informado';
+  const normalized = String(raw).toLocaleUpperCase('es');
+  if (normalized.includes('ARMAD')) return 'Salida a Armado';
+  if (normalized.includes('NO_HABIDA') || normalized.includes('NO HABIDA')) return 'No habida · pendiente de aprobación';
   const key = String(raw).toLocaleUpperCase('es');
   return CUSTODY_LABELS[key] || String(raw).replaceAll('_', ' ').toLocaleLowerCase('es').replace(/^./, (letter) => letter.toUpperCase());
 };
 
-const isArmadoCustody = (item) => String(item?.custodia || item?.estado || item?.estado_logistico || '')
+const statusLabel = (item) => {
+  const raw = item?.estado_nombre || item?.estado;
+  if (!raw) return 'No informado';
+  const normalized = String(raw).toLocaleUpperCase('es');
+  if (normalized.includes('NO_HABIDA') || normalized.includes('NO HABIDA')) return 'No habida · pendiente de aprobación';
+  return CUSTODY_LABELS[normalized] || String(raw).replaceAll('_', ' ').toLocaleLowerCase('es').replace(/^./, (letter) => letter.toUpperCase());
+};
+
+const isArmadoCustody = (item) => String(item?.custodia_nombre || item?.estado_nombre || item?.custodia || item?.estado || item?.estado_logistico || '')
   .toLocaleUpperCase('es').includes('ARMAD');
 
-const isAvailableCustody = (item) => !isArmadoCustody(item) && (
-  String(item?.custodia || item?.estado || item?.estado_logistico || '').toLocaleUpperCase('es').includes('DISPON')
-  || Number(item?.disponible_kg || 0) > 0
-);
+const isAvailableCustody = (item) => Number(item?.disponible_kg ?? 0) > 0;
 
 const summaryCellSx = {
   px: { xs: 0.75, sm: 2 },
@@ -145,10 +156,14 @@ const summaryCellSx = {
 
 const itemSearchText = (item) => [
   item?.manga, item?.of, item?.ot, item?.pieza, item?.color, item?.zona_codigo,
-  item?.zona, item?.custodia, item?.estado,
+  item?.zona, item?.custodia, item?.estado, item?.origen, item?.custodia_nombre, item?.estado_nombre, item?.origen_nombre,
 ].filter(Boolean).join(' ').toLocaleLowerCase('es');
 
-function InitialInventoryView({ reloadSignal = 0 }) {
+const registeredKg = (item) => item?.neto_kardex_kg ?? item?.neto_kg;
+const observedKg = (item) => item?.neto_observado_kg;
+const originLabel = (item) => item?.origen_nombre || item?.origen || 'Conteo de mangas';
+
+function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false }) {
   const [items, setItems] = useState([]);
   const [zones, setZones] = useState([]);
   const [pending, setPending] = useState([]);
@@ -164,7 +179,7 @@ function InitialInventoryView({ reloadSignal = 0 }) {
     setStatus('loading');
     setError('');
     try {
-      const payload = await obtenerInventarioInicialPiezasScm();
+      const payload = await obtenerInventarioPiezasScm();
       if (version !== requestVersion.current) return;
       setItems(Array.isArray(payload?.items) ? payload.items : []);
       setZones(Array.isArray(payload?.zonas) ? payload.zonas : []);
@@ -172,7 +187,7 @@ function InitialInventoryView({ reloadSignal = 0 }) {
       setStatus('ready');
     } catch (cause) {
       if (version !== requestVersion.current) return;
-      setError(mensajeErrorScm(cause, 'No se pudo cargar el inventario inicial por habitación.'));
+      setError(mensajeErrorScm(cause, 'No se pudo cargar el inventario por habitación.'));
       setStatus('error');
     }
   }, []);
@@ -209,7 +224,7 @@ function InitialInventoryView({ reloadSignal = 0 }) {
       const key = initialZoneKey(item);
       const current = grouped.get(key) || { key, label: initialZoneLabel(item), count: 0, historic: 0, available: 0 };
       current.count += 1;
-      current.historic += number(item.neto_kg);
+      current.historic += number(registeredKg(item));
       current.available += number(item.disponible_kg);
       grouped.set(key, current);
     });
@@ -225,8 +240,8 @@ function InitialInventoryView({ reloadSignal = 0 }) {
 
   const viewHeading = (
     <Box>
-      <Typography component="h2" variant="h5" fontWeight={850}>Inventario inicial por habitación</Typography>
-      <Typography variant="body2" color="text.secondary">La habitación es la que informó planta. El disponible refleja las salidas y los retornos registrados.</Typography>
+      <Typography component="h2" variant="h5" fontWeight={850}>Inventario por habitación</Typography>
+      <Typography variant="body2" color="text.secondary">Integra las mangas del conteo y la precarga histórica. La habitación ayuda a localizarlas y no crea un saldo separado.</Typography>
     </Box>
   );
 
@@ -234,7 +249,7 @@ function InitialInventoryView({ reloadSignal = 0 }) {
     return (
       <Stack spacing={2.5}>
         {viewHeading}
-        <Alert severity="info" role="status" aria-label="Cargando inventario inicial">Cargando inventario inicial…</Alert>
+        <Alert severity="info" role="status" aria-label="Cargando inventario por habitación">Cargando inventario por habitación…</Alert>
       </Stack>
     );
   }
@@ -273,12 +288,16 @@ function InitialInventoryView({ reloadSignal = 0 }) {
       </Paper>
       <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
         <Box sx={{ p: 2, pb: 1 }}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+            <Box>
           <Typography component="h2" variant="h6" fontWeight={850}>Resumen por zona</Typography>
           <Typography variant="body2" color="text.secondary">{visibleItems.length} {visibleItems.length === 1 ? 'manga' : 'mangas'} en la consulta · {availableCount} {availableCount === 1 ? 'disponible' : 'disponibles'} · {armadoCount} {armadoCount === 1 ? 'salida' : 'salidas'} a Armado. Las piezas informadas sin pesaje se muestran aparte.</Typography>
+            </Box>
+          </Stack>
         </Box>
         <TableContainer>
           <Table size="small" aria-label="Resumen por zona" sx={{ width: '100%', tableLayout: { xs: 'fixed', sm: 'auto' } }}>
-            <TableHead><TableRow><TableCell sx={{ ...summaryCellSx, width: { xs: '43%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Zona</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '13%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Mangas</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Histórico kg</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Disponible kg</TableCell></TableRow></TableHead>
+            <TableHead><TableRow><TableCell sx={{ ...summaryCellSx, width: { xs: '43%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Zona</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '13%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Mangas</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Neto registrado kg</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Disponible kg</TableCell></TableRow></TableHead>
             <TableBody>
               {summaryByZone.map((row) => <TableRow key={row.key}><TableCell sx={{ ...summaryCellSx, overflowWrap: 'anywhere' }}>{row.label}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{row.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKgNumber(row.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKgNumber(row.available)}</TableCell></TableRow>)}
               {summaryByZone.length === 0 && <TableRow><TableCell colSpan={4}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
@@ -294,13 +313,20 @@ function InitialInventoryView({ reloadSignal = 0 }) {
         </Paper>
       )}
       <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
-        <Box sx={{ p: 2, pb: 1 }}><Typography component="h2" variant="h6" fontWeight={850}>Detalle por manga</Typography></Box>
+          <Box sx={{ p: 2, pb: 1 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+              <Typography component="h2" variant="h6" fontWeight={850}>Detalle por manga</Typography>
+              <Button variant="outlined" size="small" aria-label="Descargar inventario en Excel" disabled={exporting} startIcon={exporting ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />} onClick={() => onExport?.({ tabla: 'inventario', q: query.trim(), zona: zoneFilter === 'TODAS' ? undefined : zoneFilter === PENDING_ZONE ? 'SIN_ZONA' : zoneFilter })}>
+                Descargar inventario
+              </Button>
+            </Stack>
+          </Box>
         <TableContainer sx={{ maxWidth: '100%', overflowX: 'auto' }}>
           <Table size="small" aria-label="Detalle por manga" sx={{ minWidth: 1120 }}>
-            <TableHead><TableRow><TableCell>Manga</TableCell><TableCell>OF / OT</TableCell><TableCell>Pieza / color</TableCell><TableCell>Fecha de pesaje</TableCell><TableCell>Histórico kg</TableCell><TableCell>Disponible kg</TableCell><TableCell>Estado / custodia</TableCell><TableCell>Zona de referencia</TableCell></TableRow></TableHead>
+            <TableHead><TableRow><TableCell>Manga</TableCell><TableCell>OF / OT</TableCell><TableCell>Pieza / color</TableCell><TableCell>Fecha de pesaje</TableCell><TableCell>Neto registrado kg</TableCell><TableCell>Neto de repesaje kg</TableCell><TableCell>Disponible kg</TableCell><TableCell>Estado</TableCell><TableCell>Custodia</TableCell><TableCell>Zona de referencia</TableCell><TableCell>Procedencia</TableCell></TableRow></TableHead>
             <TableBody>
-              {visibleItems.map((item, index) => <TableRow key={`${item.manga || 'manga'}-${index}`}><TableCell sx={{ fontWeight: 750 }}>{item.manga || 'Sin ID'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{[item.pieza, item.color].filter(Boolean).join(' · ') || 'Sin pieza/color'}</TableCell><TableCell>{formatDate(item.fecha_pesaje)}</TableCell><TableCell>{formatKg(item.neto_kg)}</TableCell><TableCell>{formatKg(item.disponible_kg)}</TableCell><TableCell><Chip size="small" label={custodyLabel(item)} color={isAvailableCustody(item) ? 'success' : 'default'} /></TableCell><TableCell>{initialZoneLabel(item)}</TableCell></TableRow>)}
-              {visibleItems.length === 0 && <TableRow><TableCell colSpan={8}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
+              {visibleItems.map((item, index) => <TableRow key={`${item.manga || 'manga'}-${index}`}><TableCell sx={{ fontWeight: 750 }}>{item.manga || 'Sin ID'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{[item.pieza, item.color].filter(Boolean).join(' · ') || 'Sin pieza/color'}</TableCell><TableCell>{formatDate(item.fecha_pesaje)}</TableCell><TableCell>{formatKgMaybe(registeredKg(item))}</TableCell><TableCell>{formatRepesaje(observedKg(item))}</TableCell><TableCell>{formatKg(item.disponible_kg)}</TableCell><TableCell><Chip size="small" label={statusLabel(item)} /></TableCell><TableCell><Chip size="small" label={custodyLabel(item)} color={isAvailableCustody(item) ? 'success' : 'default'} /></TableCell><TableCell>{initialZoneLabel(item)}</TableCell><TableCell>{originLabel(item)}</TableCell></TableRow>)}
+              {visibleItems.length === 0 && <TableRow><TableCell colSpan={11}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>
@@ -409,8 +435,8 @@ function PiecesKardexWorkspace({ can }) {
     limit: rowsPerPage,
   } = readUrlFilters(searchParams);
   const urlKey = searchParams.toString();
-  const initialView = searchParams.get('vista') === 'inventario-inicial';
-  const selectedTab = initialView ? 'initial' : activeTab;
+  const inventoryView = ['inventario', 'inventario-inicial'].includes(searchParams.get('vista'));
+  const selectedTab = inventoryView ? 'initial' : activeTab;
   const [draft, setDraft] = useState(null);
   const query = draft?.urlKey === urlKey ? draft.value : debouncedQuery;
   const queryTimer = useRef(null);
@@ -426,6 +452,7 @@ function PiecesKardexWorkspace({ can }) {
   const [exportNotice, setExportNotice] = useState('');
   const [initialRefreshVersion, setInitialRefreshVersion] = useState(0);
   const exportController = useRef(null);
+  const exportRequest = useRef({ table: selectedTab, specificParams: {} });
   const mountedRef = useRef(true);
   const requestKey = JSON.stringify([criteria, page, cursor]);
   const currentTable = tableResult?.key === requestKey ? tableResult : null;
@@ -442,10 +469,21 @@ function PiecesKardexWorkspace({ can }) {
 
   const refresh = () => {
     setRefreshVersion((value) => value + 1);
-    if (initialView) setInitialRefreshVersion((value) => value + 1);
+    if (inventoryView) setInitialRefreshVersion((value) => value + 1);
   };
 
-  const downloadExport = async () => {
+  const downloadExport = async (table = selectedTab, specificParams = {}) => {
+    exportRequest.current = { table, specificParams };
+    const exportParams = {
+      tabla: table === 'initial' ? 'inventario' : table === 'balances' ? 'saldos' : 'movimientos',
+      ...(table === 'balances' || table === 'movements' ? PIECES_QUERY : {}),
+      ...(table === 'balances' && availability !== 'TODOS' ? { disponibilidad: availability } : {}),
+      ...(table !== 'initial' && location !== 'TODAS' ? { ubicacion: location } : {}),
+      ...(table !== 'initial' && debouncedQuery ? { q: debouncedQuery } : {}),
+      ...(table !== 'initial' ? { ordenar: sort } : {}),
+      ...specificParams,
+    };
+    const exportLabel = table === 'initial' ? 'inventario por habitación' : table === 'movements' ? 'movimientos' : 'saldos';
     exportController.current?.abort();
     const controller = new AbortController();
     exportController.current = controller;
@@ -453,7 +491,7 @@ function PiecesKardexWorkspace({ can }) {
     setExportError('');
     setExportNotice('');
     try {
-      const workbook = await exportarKardexPiezasScm(undefined, { signal: controller.signal });
+      const workbook = await exportarKardexPiezasScm(undefined, { signal: controller.signal, params: exportParams });
       if (!mountedRef.current || controller.signal.aborted) return;
       const objectUrl = globalThis.URL?.createObjectURL?.(workbook.blob);
       if (!objectUrl) throw new Error('El navegador no pudo preparar el archivo Excel.');
@@ -465,7 +503,7 @@ function PiecesKardexWorkspace({ can }) {
       link.remove();
       globalThis.URL?.revokeObjectURL?.(objectUrl);
       setExportState('success');
-      setExportNotice('Excel descargado: todas las piezas y WIP.');
+      setExportNotice(`Excel descargado: ${exportLabel}.`);
     } catch (cause) {
       if (!mountedRef.current || controller.signal.aborted) return;
       setExportState('error');
@@ -504,7 +542,7 @@ function PiecesKardexWorkspace({ can }) {
   useEffect(() => () => globalThis.clearTimeout(queryTimer.current), [urlKey]);
 
   useEffect(() => {
-    if (initialView) return undefined;
+    if (inventoryView) return undefined;
     let active = true;
     obtenerResumenInventarioScm(PIECES_QUERY)
       .then((data) => {
@@ -521,10 +559,10 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [initialView, refreshVersion]);
+  }, [inventoryView, refreshVersion]);
 
   useEffect(() => {
-    if (initialView) return undefined;
+    if (inventoryView) return undefined;
     let active = true;
     const requestParams = {
       ...PIECES_QUERY,
@@ -563,7 +601,7 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [activeTab, availability, cursor, debouncedQuery, initialView, location, requestKey, refreshVersion, rowsPerPage, sort]);
+  }, [activeTab, availability, cursor, debouncedQuery, inventoryView, location, requestKey, refreshVersion, rowsPerPage, sort]);
 
   const totals = useMemo(() => summarize(summary), [summary]);
   const locationOptions = useMemo(() => {
@@ -592,8 +630,7 @@ function PiecesKardexWorkspace({ can }) {
     if (tab === 'initial') {
       globalThis.clearTimeout(queryTimer.current);
       setDraft(null);
-      updateUrl({ vista: 'inventario-inicial', tab: null }, false);
-      updateUrl({ q: query.trim(), vista: 'inventario-inicial', tab: null }, false);
+      updateUrl({ q: query.trim(), vista: 'inventario', tab: null }, false);
       return;
     }
     changeFilters({ vista: null, tab, ordenar: null }, false);
@@ -612,17 +649,9 @@ function PiecesKardexWorkspace({ can }) {
   const pageHeader = (
     <PageHeader
       title="Inventario de piezas y WIP"
-      description="Consulta saldos y movimientos de piezas y subensambles en kilos. El Excel incluye todos los saldos y movimientos de piezas y WIP."
+      description="Consulta saldos, movimientos e inventario físico por habitación de piezas y subensambles en kilos."
       actions={
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-          <Button
-            startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={18} /> : <DownloadOutlinedIcon />}
-            variant="contained"
-            onClick={downloadExport}
-            disabled={exportState === 'loading'}
-          >
-            {exportState === 'loading' ? 'Generando…' : 'Exportar a Excel'}
-          </Button>
           <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
             Actualizar
           </Button>
@@ -642,9 +671,6 @@ function PiecesKardexWorkspace({ can }) {
           Revisión de faltantes
         </Button>
       )}
-      <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 520 }}>
-        El inventario inicial por habitación es una consulta aparte, disponible en la pestaña de este espacio.
-      </Typography>
     </Stack>
   );
   const exportFeedback = (
@@ -660,7 +686,7 @@ function PiecesKardexWorkspace({ can }) {
           severity="error"
           aria-label="Error de exportación"
           action={
-            <Button color="inherit" onClick={downloadExport}>
+            <Button color="inherit" onClick={() => downloadExport(exportRequest.current.table, exportRequest.current.specificParams)}>
               Reintentar exportación
             </Button>
           }
@@ -694,12 +720,12 @@ function PiecesKardexWorkspace({ can }) {
         id="pieces-kardex-tab-initial"
         aria-controls="pieces-kardex-panel-initial"
         value="initial"
-        label="Inventario inicial por habitación"
+        label="Inventario por habitación"
       />
     </Tabs>
   );
 
-  if (initialView) {
+  if (inventoryView) {
     return (
       <Stack spacing={2.5}>
         {pageHeader}
@@ -710,7 +736,7 @@ function PiecesKardexWorkspace({ can }) {
           <Divider />
         </Paper>
         <Box role="tabpanel" id="pieces-kardex-panel-initial" aria-labelledby="pieces-kardex-tab-initial">
-          <InitialInventoryView reloadSignal={initialRefreshVersion} />
+        <InitialInventoryView reloadSignal={initialRefreshVersion} exporting={exportState === 'loading'} onExport={(params) => downloadExport('initial', params)} />
         </Box>
       </Stack>
     );
@@ -839,9 +865,21 @@ function PiecesKardexWorkspace({ can }) {
           </FormControl>
           </Stack>
           <Box sx={{ px: 2, pb: 1 }}>
-          <Typography variant="body2" color="text.secondary">
-            <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visible(s)
-          </Typography>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+            <Typography variant="body2" color="text.secondary">
+              <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visibles
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />}
+              onClick={() => downloadExport(activeTab)}
+              disabled={exportState === 'loading'}
+              aria-label={exportState === 'loading' ? 'Generando descarga de Excel' : `Descargar ${activeTab === 'movements' ? 'movimientos' : 'saldos'} en Excel`}
+            >
+              {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
+            </Button>
+          </Stack>
           </Box>
           <Divider />
           {busy ? (
