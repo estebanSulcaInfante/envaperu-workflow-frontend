@@ -57,13 +57,25 @@ export default function InventoryC66Scm() {
   const [discrepancy, setDiscrepancy] = useState(null);
   const [historyLimit, setHistoryLimit] = useState(50);
   const [sessionQuery, setSessionQuery] = useState('');
+  const [scopeExpanded, setScopeExpanded] = useState(false);
   const scanRef = useRef(null);
   const keys = useRef(new Map());
 
   const pieceCountEnabled = state.conteo_por_pieza === true;
+  const canCreateVariantSession = pieceCountEnabled && state.alcance_por_articulo === true;
   const activeSession = useMemo(() => state.sesiones.find((item) => String(item.id) === String(sessionId)), [sessionId, state.sesiones]);
   const sessionClosed = ['CERRADA', 'CLOSED', 'CONFIRMADA'].includes(String(activeSession?.estado || '').toUpperCase());
-  const selectedScope = selectedPieces.length ? selectedPieces : (activeSession?.piezas || []);
+  const articleOptions = useMemo(() => state.articulos.filter((item) => item?.id != null), [state.articulos]);
+  const articleById = useMemo(() => new Map(articleOptions.map((item) => [String(item.id), item])), [articleOptions]);
+  const selectedScope = useMemo(() => {
+    const legacy = activeSession?.variantes?.length
+      ? variantScopeLabels(activeSession.variantes)
+      : activeSession?.articulo_ids?.length
+        ? variantScopeLabels(activeSession.articulo_ids.map((id) => ({ ...articleById.get(String(id)), id })))
+        : (activeSession?.piezas || []);
+    if (sessionId) return legacy;
+    return variantScopeLabels(selectedPieces.map((id) => ({ ...articleById.get(String(id)), id })));
+  }, [activeSession, articleById, selectedPieces, sessionId]);
   const pendingCodes = useMemo(() => {
     if (!activeSession) return [];
     if (Array.isArray(activeSession.pendientes_conteo)) return activeSession.pendientes_conteo;
@@ -71,13 +83,36 @@ export default function InventoryC66Scm() {
     const observed = new Set((activeSession.lecturas || []).map((reading) => cleanCode(reading.codigo)));
     return expected.filter((code) => !observed.has(cleanCode(code)));
   }, [activeSession]);
+  const pendingDetails = useMemo(() => {
+    if (!activeSession) return [];
+    const provided = Array.isArray(activeSession.pendientes_detalle) ? activeSession.pendientes_detalle : [];
+    const byCode = new Map(provided.map((item) => [cleanCode(item?.codigo), item]));
+    const articleById = new Map((state.articulos || []).map((item) => [String(item.id), item]));
+    const historicalByCode = new Map((activeSession.mangas || []).map((item) => [cleanCode(item?.codigo), item]));
+    return pendingCodes.map((code) => {
+      const item = byCode.get(cleanCode(code)) || historicalByCode.get(cleanCode(code)) || {};
+      const article = item.articulo_id != null ? articleById.get(String(item.articulo_id)) : null;
+      return {
+        codigo: code,
+        pieza: item.pieza || article?.nombre || item.articulo_nombre || 'Pieza no informada',
+        color: item.color || article?.color || 'Color no informado',
+        color_hex: item.color_hex || article?.color_hex || '',
+        neto_kg: item.neto_kg ?? item.neto ?? item.peso_neto_kg ?? null,
+      };
+    });
+  }, [activeSession, pendingCodes, state.articulos]);
+  const pendingTotals = useMemo(() => pendingDetails.reduce((totals, item) => {
+    const value = item.neto_kg === null || item.neto_kg === undefined || item.neto_kg === '' ? NaN : Number(item.neto_kg);
+    if (Number.isFinite(value)) totals.kg += value;
+    else totals.sinPeso += 1;
+    return totals;
+  }, { kg: 0, sinPeso: 0 }), [pendingDetails]);
   const openSessions = useMemo(() => state.sesiones.filter((item) => String(item.estado || '').toUpperCase() === 'ABIERTA'), [state.sesiones]);
   const closedSessions = useMemo(() => state.sesiones.filter((item) => ['CERRADA', 'CLOSED', 'CONFIRMADA'].includes(String(item.estado || '').toUpperCase())), [state.sesiones]);
   const filteredClosedSessions = useMemo(() => {
     const query = sessionQuery.trim().toLocaleLowerCase();
     return closedSessions.filter((session) => !query || sessionLabel(session, state.zonas).toLocaleLowerCase().includes(query));
   }, [closedSessions, sessionQuery, state.zonas]);
-  const pieceNames = useMemo(() => [...new Set(state.articulos.map((item) => item.nombre).filter(Boolean))], [state.articulos]);
   const selectedZoneName = state.zonas.find((item) => String(item.id) === String(zone))?.nombre || zone || 'Sin zona';
   const activeSessionZoneName = state.zonas.find((item) => String(item.id) === String(activeSession?.zona))?.nombre || activeSession?.zona || 'Sin zona';
   const articleForReading = (reading) => {
@@ -140,21 +175,22 @@ export default function InventoryC66Scm() {
     setDiscrepancy(null);
     setHistoryLimit(50);
     setSessionQuery('');
+    setScopeExpanded(false);
   };
 
   const createSession = async () => {
-    if (!zone || busy || (pieceCountEnabled && (!sessionName.trim() || !selectedPieces.length))) return;
+    if (!canCreateVariantSession || !zone || busy || !sessionName.trim() || !selectedPieces.length) return;
     const keyName = `open:${zone}:${sessionName.trim()}:${selectedPieces.join('|')}`;
     setBusy('open');
     setFeedback(null);
     try {
       const result = await abrirSesionInventarioC66({
         zona: zone,
-        ...(pieceCountEnabled ? { nombre: sessionName.trim(), piezas: selectedPieces } : {}),
+        nombre: sessionName.trim(), articulo_ids: selectedPieces,
       }, keyFor(keyName));
       setSessionId(result.id);
       clearKey(keyName);
-      setFeedback({ severity: 'success', text: `${pieceCountEnabled ? `Conteo «${sessionName.trim()}»` : 'Sesión C66'} abierto en ${selectedZoneName}.` });
+      setFeedback({ severity: 'success', text: `Conteo «${sessionName.trim()}» abierto en ${selectedZoneName}.` });
       await loadState(result.id);
       focusScanner();
     } catch (error) {
@@ -177,7 +213,11 @@ export default function InventoryC66Scm() {
     }
     setSessionId(detailedSession.id);
     setSessionName(detailedSession.nombre || '');
-    setSelectedPieces(Array.isArray(detailedSession.piezas) ? detailedSession.piezas : []);
+    setSelectedPieces(Array.isArray(detailedSession.articulo_ids)
+      ? detailedSession.articulo_ids.map(String)
+      : Array.isArray(detailedSession.variantes)
+        ? detailedSession.variantes.map((item) => String(item.articulo_id || item.codigo || item.pieza || '')).filter(Boolean)
+        : []);
     setZone(detailedSession.zona || '');
     setCloseReviewOpen(false);
     setDiscrepancy(null);
@@ -307,7 +347,7 @@ export default function InventoryC66Scm() {
         <Paper component="section" aria-labelledby="c66-task-title" variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
           <Stack spacing={2}>
             <Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={1}>
-              <Box><Typography id="c66-task-title" component="h2" variant="h6" fontWeight={850}>{sessionId ? sessionLabel(activeSession || { id: sessionId, nombre: sessionName, zona: zone }, state.zonas) : 'Nuevo conteo'}</Typography>{selectedScope.length > 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>{selectedScope.length <= 3 ? selectedScope.join(' · ') : `${selectedScope.length} piezas seleccionadas`}</Typography>}</Box>
+              <Box><Typography id="c66-task-title" component="h2" variant="h6" fontWeight={850}>{sessionId ? sessionLabel(activeSession || { id: sessionId, nombre: sessionName, zona: zone }, state.zonas) : 'Nuevo conteo'}</Typography>{sessionId && selectedScope.length > 0 && <Box sx={{ mt: .5 }}><Typography variant="body2" color="text.secondary">{scopeExpanded || selectedScope.length <= 3 ? selectedScope.join(' · ') : `${selectedScope.slice(0, 3).join(' · ')} · +${selectedScope.length - 3} más`}</Typography>{selectedScope.length > 3 && <Button size="small" onClick={() => setScopeExpanded((current) => !current)} sx={{ p: 0, minWidth: 0 }}>{scopeExpanded ? 'Ocultar alcance' : 'Ver alcance completo'}</Button>}</Box>}</Box>
               {sessionId && <Chip size="small" color={sessionClosed ? 'default' : 'success'} label={sessionClosed ? 'Cerrada' : 'En curso'} />}
             </Stack>
             {!sessionId && <TextField label="Nombre del conteo" value={sessionName} onChange={(event) => { clearSelectionKeys(); setSessionName(event.target.value); }} placeholder="Ej. Turno mañana" autoComplete="off" fullWidth />}
@@ -318,8 +358,9 @@ export default function InventoryC66Scm() {
                 {state.zonas.map((item) => <MenuItem key={item.id} value={item.id}>{item.nombre}</MenuItem>)}
               </Select>
             </FormControl>
-            {!sessionId && <C66PiecePicker options={pieceNames} value={selectedPieces} onChange={(next) => { clearSelectionKeys(); setSelectedPieces(next); }} />}
-            {!sessionId && <Button variant="contained" size="large" startIcon={busy === 'open' ? <CircularProgress size={18} color="inherit" /> : <Inventory2OutlinedIcon />} onClick={createSession} disabled={!zone || (pieceCountEnabled && (!sessionName.trim() || !selectedPieces.length)) || Boolean(busy)}>{busy === 'open' ? 'Abriendo…' : pieceCountEnabled ? 'Iniciar conteo' : 'Iniciar sesión C66'}</Button>}
+            {!sessionId && pieceCountEnabled && <C66PiecePicker options={articleOptions} value={selectedPieces} onChange={(next) => { clearSelectionKeys(); setSelectedPieces(next); }} />}
+            {!sessionId && !canCreateVariantSession && <Alert severity="warning">La actualización para crear conteos por pieza y color está pendiente. Puedes reanudar los conteos existentes.</Alert>}
+            {!sessionId && <Button variant="contained" size="large" startIcon={busy === 'open' ? <CircularProgress size={18} color="inherit" /> : <Inventory2OutlinedIcon />} onClick={createSession} disabled={!zone || !canCreateVariantSession || !sessionName.trim() || !selectedPieces.length || Boolean(busy)}>{busy === 'open' ? 'Abriendo…' : 'Iniciar conteo'}</Button>}
             {sessionId && !sessionClosed && <>
               <Divider />
               <form onSubmit={scanReading}>
@@ -337,9 +378,31 @@ export default function InventoryC66Scm() {
             {sessionId && sessionClosed && <Button variant="outlined" onClick={resetSession}>Volver a sesiones</Button>}
             {closeReviewOpen && !sessionClosed && <Paper variant="outlined" sx={{ p: 2, bgcolor: 'background.default' }}>
               <Typography component="h3" variant="subtitle1" fontWeight={800}>Mangas pendientes de localizar</Typography>
-              {pendingCodes.length ? <Stack direction="row" flexWrap="wrap" gap={.75} sx={{ mt: 1 }}>{pendingCodes.slice(0, historyLimit).map((code) => <Chip key={code} label={code} size="small" color="warning" variant="outlined" />)}{pendingCodes.length > historyLimit && <Button size="small" onClick={() => setHistoryLimit((current) => current + 50)}>Mostrar siguientes 50 ({pendingCodes.length - historyLimit} restantes)</Button>}</Stack> : <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>No quedan mangas pendientes; el cierre conservará solo lo contado.</Typography>}
+              {pendingDetails.length ? <>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>
+                  {pendingDetails.length} {pendingDetails.length === 1 ? 'manga' : 'mangas'} · {knownKgSummary(pendingTotals.kg, pendingTotals.sinPeso, pendingDetails.length)}
+                </Typography>
+                <Stack spacing={.75} sx={{ mt: 1 }}>
+                  {pendingDetails.slice(0, historyLimit).map((item) => <Paper key={item.codigo} variant="outlined" sx={{ p: 1.25 }}>
+                    <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', columnGap: 1, rowGap: .25, alignItems: 'center' }}>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
+                        <Typography variant="body2" fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{item.pieza}</Typography>
+                        <Stack direction="row" alignItems="center" gap={.75} sx={{ mt: .25 }}>
+                          {validColorHex(item.color_hex) && <Box aria-hidden="true" sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: item.color_hex, border: '1px solid', borderColor: 'divider', flexShrink: 0 }} />}
+                          <Typography variant="caption" color="text.secondary">{item.color}</Typography>
+                        </Stack>
+                      </Box>
+                      <Box sx={{ textAlign: 'right', flexShrink: 0, minWidth: '6.5rem' }}>
+                        <Typography variant="body1" fontWeight={900}>{formatKg(item.neto_kg)}</Typography>
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1', overflowWrap: 'anywhere', userSelect: 'text' }}>{item.codigo}</Typography>
+                    </Box>
+                  </Paper>)}
+                </Stack>
+                {pendingDetails.length > historyLimit && <Button size="small" onClick={() => setHistoryLimit((current) => current + 50)}>Mostrar siguientes 50 ({pendingDetails.length - historyLimit} restantes)</Button>}
+              </> : <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>No quedan mangas pendientes; el cierre conservará solo lo contado.</Typography>}
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Cerrar no mueve kilos ni altera el Kardex.</Typography>
-              <FormControlLabel control={<Checkbox checked={pieceCoverageReviewed} onChange={(event) => setPieceCoverageReviewed(event.target.checked)} />} label={`Recorrí por completo ${activeSessionZoneName} para las piezas seleccionadas`} />
+              <FormControlLabel control={<Checkbox checked={pieceCoverageReviewed} onChange={(event) => setPieceCoverageReviewed(event.target.checked)} />} label={`Recorrí por completo ${activeSessionZoneName} para ${activeSession?.variantes?.length ? 'las piezas y colores seleccionados' : 'las piezas seleccionadas'}`} />
               <Typography variant="caption" color="text.secondary" display="block">Sin marcar la casilla, el cierre conserva las no habidas como pendientes de cobertura.</Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} sx={{ mt: 2 }}><Button variant="outlined" onClick={() => closeSession(false)} disabled={Boolean(busy)}>Cerrar solo lo contado</Button><Button variant="contained" color="secondary" onClick={() => closeSession(pendingCodes.length > 0, true)} disabled={Boolean(busy)}>Solicitar revisión</Button></Stack>
             </Paper>}
@@ -349,7 +412,7 @@ export default function InventoryC66Scm() {
           {sessionId && <Paper component="section" aria-labelledby="c66-readings-title" variant="outlined" sx={{ p: { xs: 2, md: 2.5 } }}>
             <Typography id="c66-readings-title" component="h2" variant="subtitle1" fontWeight={850}>Lecturas registradas</Typography>
             {!activeSession?.lecturas?.length ? <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Aún no hay lecturas en este conteo.</Typography> : <Stack component="ul" spacing={.75} sx={{ listStyle: 'none', p: 0, m: 0, mt: 1 }}>{activeSession.lecturas.slice(0, sessionClosed ? historyLimit : undefined).map((reading) => <Stack component="li" direction="row" justifyContent="space-between" alignItems="center" gap={1} key={reading.codigo}><Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={700} sx={{ overflowWrap: 'anywhere' }}>{reading.codigo}</Typography><Typography variant="caption" color="text.secondary" display="block">{articleForReading(reading)} · {zoneForReading(reading)}</Typography></Box>{!sessionClosed && <Button aria-label={`Retirar captura ${reading.codigo}`} size="small" color="inherit" onClick={() => removeReading(reading.codigo)} disabled={Boolean(busy)}><DeleteOutlineRoundedIcon fontSize="small" /></Button>}</Stack>)}{sessionClosed && activeSession.lecturas.length > historyLimit && <Button size="small" onClick={() => setHistoryLimit((current) => current + 50)}>Mostrar siguientes 50 ({activeSession.lecturas.length - historyLimit} restantes)</Button>}</Stack>}
-            {sessionClosed && pendingCodes.length > 0 && <Box sx={{ mt: 2 }}><Typography component="h3" variant="subtitle2" fontWeight={800}>Pendientes al cerrar</Typography><Stack component="ul" spacing={.5} sx={{ listStyle: 'none', p: 0, m: 0, mt: .75 }}>{pendingCodes.slice(0, historyLimit).map((code) => <Typography component="li" variant="body2" key={code} sx={{ overflowWrap: 'anywhere' }}>{code}</Typography>)}{pendingCodes.length > historyLimit && <Button size="small" onClick={() => setHistoryLimit((current) => current + 50)}>Mostrar siguientes 50 ({pendingCodes.length - historyLimit} restantes)</Button>}</Stack></Box>}
+            {sessionClosed && pendingDetails.length > 0 && <Box sx={{ mt: 2 }}><Typography component="h3" variant="subtitle2" fontWeight={800}>Pendientes al cerrar</Typography><Typography variant="body2" color="text.secondary">{pendingDetails.length} mangas · {knownKgSummary(pendingTotals.kg, pendingTotals.sinPeso, pendingDetails.length)}</Typography><Stack spacing={.5} sx={{ mt: .75 }}>{pendingDetails.slice(0, historyLimit).map((item) => <Box key={item.codigo} sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', columnGap: 1, rowGap: .1 }}><Typography variant="body2" fontWeight={700}>{item.pieza} · {item.color}</Typography><Typography variant="caption" color="text.secondary" sx={{ textAlign: 'right' }}>{formatKg(item.neto_kg)}</Typography><Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1', overflowWrap: 'anywhere' }}>{item.codigo}</Typography></Box>)}{pendingDetails.length > historyLimit && <Button size="small" onClick={() => setHistoryLimit((current) => current + 50)}>Mostrar siguientes 50 ({pendingDetails.length - historyLimit} restantes)</Button>}</Stack></Box>}
             {sessionClosed && Array.isArray(activeSession.no_habidas) && activeSession.no_habidas.length > 0 && <Box sx={{ mt: 2 }}><Typography component="h3" variant="subtitle2" fontWeight={800}>Mangas no habidas</Typography><Stack component="ul" spacing={.5} sx={{ listStyle: 'none', p: 0, m: 0, mt: .75 }}>{activeSession.no_habidas.slice(0, historyLimit).map((code) => <Typography component="li" variant="body2" key={code} sx={{ overflowWrap: 'anywhere' }}>{code}</Typography>)}{activeSession.no_habidas.length > historyLimit && <Button size="small" onClick={() => setHistoryLimit((current) => current + 50)}>Mostrar siguientes 50 ({activeSession.no_habidas.length - historyLimit} restantes)</Button>}</Stack></Box>}
           </Paper>}
           <Paper component="section" aria-labelledby="c66-sessions-title" variant="outlined" sx={{ p: { xs: 2, md: 2.5 } }}>
@@ -363,4 +426,31 @@ export default function InventoryC66Scm() {
       </Box>
     </Stack>
   );
+}
+
+function validColorHex(value) {
+  return /^#[\da-f]{6}$/i.test(String(value || '')) ? value : '';
+}
+
+function formatKg(value) {
+  if (value === null || value === undefined || value === '') return 'Peso no disponible';
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? `${parsed.toFixed(3)} kg` : 'Peso no disponible';
+}
+
+function knownKgSummary(kgValue, unknownCount, totalCount) {
+  if (unknownCount >= totalCount && totalCount > 0) return 'sin peso registrado';
+  return `${kgValue.toFixed(3)} kg netos${unknownCount > 0 ? ` conocidos · ${unknownCount} sin peso registrado` : ''}`;
+}
+
+function variantScopeLabels(items) {
+  const normalized = (Array.isArray(items) ? items : []).map((item) => {
+    const pieza = item?.nombre || item?.pieza || item?.name || '';
+    const color = item?.color || '';
+    const label = [pieza, color].filter(Boolean).join(' · ') || String(item?.codigo || item?.id || item?.articulo_id || 'Variante sin detalle');
+    const code = item?.codigo || item?.id || item?.articulo_id || '';
+    return { label, code: String(code) };
+  });
+  const counts = normalized.reduce((result, item) => result.set(item.label, (result.get(item.label) || 0) + 1), new Map());
+  return normalized.map((item) => counts.get(item.label) > 1 && item.code ? `${item.label} · ${item.code}` : item.label);
 }

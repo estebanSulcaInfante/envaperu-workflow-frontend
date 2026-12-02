@@ -1,19 +1,19 @@
 import { createTheme, ThemeProvider } from '@mui/material';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { LegacyInventoryMissingReviewScm as InventoryMissingReviewScm } from '../components/InventoryMissingReviewScm';
+import InventoryMissingReviewScm, { LegacyInventoryMissingReviewScm } from '../components/InventoryMissingReviewScm';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), review: vi.fn(), missing: vi.fn(),
+  get: vi.fn(), review: vi.fn(), missing: vi.fn(), sessions: vi.fn(), detail: vi.fn(), approve: vi.fn(),
 }));
 
 vi.mock('../services/scmInventoryC66Api', () => ({
   obtenerRevisionFaltantes: mocks.get,
   registrarRevisionFaltante: mocks.review,
   confirmarFaltanteInventario: mocks.missing,
-  obtenerSesionesRevision: undefined,
-  obtenerDetalleRevisionSesion: undefined,
-  aprobarRevisionSesion: undefined,
+  obtenerSesionesRevision: mocks.sessions,
+  obtenerDetalleRevisionSesion: mocks.detail,
+  aprobarRevisionSesion: mocks.approve,
 }));
 vi.mock('../services/scmEngineeringApi', () => ({ mensajeErrorScm: (_error, fallback) => fallback }));
 
@@ -21,7 +21,8 @@ const candidate = {
   codigo: 'C66-001', pieza: 'Tapa', color: 'Azul', zona: 'ALM-PZ', neto: '12.300', estado: 'DISPONIBLE', cobertura_pieza: { completa: true, zonas_faltantes: [] },
 };
 
-const renderPage = () => render(<ThemeProvider theme={createTheme()}><InventoryMissingReviewScm /></ThemeProvider>);
+const renderPage = () => render(<ThemeProvider theme={createTheme()}><LegacyInventoryMissingReviewScm /></ThemeProvider>);
+const renderModernPage = () => render(<ThemeProvider theme={createTheme()}><InventoryMissingReviewScm /></ThemeProvider>);
 
 describe('Revisión de faltantes SCM', () => {
   beforeEach(() => {
@@ -29,6 +30,8 @@ describe('Revisión de faltantes SCM', () => {
     mocks.get.mockResolvedValue({ revision: { ajuste_habilitado: true, movimientos_habilitados: true, puede_ajustar: true, candidatas: [candidate], activas: {} }, movimientos: [] });
     mocks.review.mockResolvedValue({ token: 'REV-1', neto: '12.300', cobertura_confirmada: true });
     mocks.missing.mockResolvedValue({ comprobante: 'AJ-001' });
+    mocks.sessions.mockResolvedValue({ sesiones: [] });
+    mocks.detail.mockResolvedValue({});
   });
 
   it('permite revisar evidencia y confirmar un faltante con motivo', async () => {
@@ -139,5 +142,18 @@ describe('Revisión de faltantes SCM', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Seleccionar C66-001/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Actualizar estado' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Seleccionar C66-001/ })).not.toBeInTheDocument());
+  });
+
+  it('muestra cero no habidas vigentes cuando la última manga reapareció', async () => {
+    mocks.sessions.mockResolvedValue({ sesiones: [{ id: 'S-REAPARECIDA', nombre: 'Conteo recuperado', zona: 'ALM-PZ', no_habidas: 1, esperadas: 1, encontradas: 1 }] });
+    mocks.detail.mockResolvedValue({
+      version_revision: 'v1', puede_aprobar: true, movimientos_habilitados: true,
+      sesion: { id: 'S-REAPARECIDA', estado: 'SOLICITADA', nombre: 'Conteo recuperado', zona: 'ALM-PZ', no_habidas: 1, esperadas: 1, encontradas: 1 },
+      mangas: [{ codigo: 'C66-001', pieza: 'Tapa', color: 'Azul', estado: 'ENCONTRADA', neto_kg: '12.300', aprobable: false }],
+    });
+    renderModernPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Conteo recuperado/ }));
+    expect(await screen.findByText(/1 esperadas · 1 encontradas · 0 no habidas vigentes/)).toBeVisible();
+    expect(screen.queryByText(/1 no habidas vigentes/)).not.toBeInTheDocument();
   });
 });

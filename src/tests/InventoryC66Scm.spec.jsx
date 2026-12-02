@@ -18,6 +18,7 @@ vi.mock('../services/scmEngineeringApi', () => ({ mensajeErrorScm: (_error, fall
 
 const state = {
   conteo_por_pieza: true,
+  alcance_por_articulo: true,
   zonas: [{ id: 'Z1', nombre: 'C66' }],
   articulos: [{ id: 'A1', nombre: 'Tapa', color: 'Azul' }, { id: 'A2', nombre: 'Cuerpo', color: 'Rojo' }],
   sesiones: [],
@@ -41,13 +42,53 @@ describe('Conteo C66 web', () => {
     fireEvent.change(screen.getByLabelText('Nombre del conteo'), { target: { value: 'Turno mañana' } });
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Zona' }));
     fireEvent.click(await screen.findByRole('option', { name: 'C66' }));
-    fireEvent.focus(screen.getByPlaceholderText('Buscar pieza'));
-    fireEvent.click(await screen.findByRole('option', { name: 'Tapa' }));
+    fireEvent.focus(screen.getByPlaceholderText('Buscar pieza o color'));
+    fireEvent.click(await screen.findByRole('option', { name: /Tapa.*Azul/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Iniciar conteo' }));
     await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(
-      { zona: 'Z1', nombre: 'Turno mañana', piezas: ['Tapa'] },
+      { zona: 'Z1', nombre: 'Turno mañana', articulo_ids: ['A1'] },
       expect.stringMatching(/^[0-9a-f-]{36}$/i),
     ));
+  });
+
+  it('selecciona dos colores de la misma pieza por sus IDs y omite variantes no elegidas', async () => {
+    mocks.getState.mockResolvedValue({
+      ...state,
+      articulos: [
+        { id: 'A1', nombre: 'Tapa', color: 'Azul' },
+        { id: 'A2', nombre: 'Tapa', color: 'Rojo' },
+        { id: 'A3', nombre: 'Tapa', color: 'Verde' },
+      ],
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Nombre del conteo'), { target: { value: 'Colores tapa' } });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Zona' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'C66' }));
+    const picker = screen.getByPlaceholderText('Buscar pieza o color');
+    fireEvent.focus(picker);
+    fireEvent.click(await screen.findByRole('option', { name: /Tapa.*Azul/ }));
+    fireEvent.focus(picker);
+    fireEvent.click(await screen.findByRole('option', { name: /Tapa.*Rojo/ }));
+    expect(screen.getByText('Tapa · Azul')).toBeVisible();
+    expect(screen.getByText('Tapa · Rojo')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar conteo' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(
+      { zona: 'Z1', nombre: 'Colores tapa', articulo_ids: ['A1', 'A2'] },
+      expect.stringMatching(/^[0-9a-f-]{36}$/i),
+    ));
+  });
+
+  it('permite reanudar una sesión histórica cuando el API aún no admite variantes nuevas', async () => {
+    mocks.getState.mockResolvedValue({
+      ...state,
+      alcance_por_articulo: false,
+      sesiones: [{ id: 'S-LEGACY', estado: 'ABIERTA', zona: 'Z1', nombre: 'Conteo legado', piezas: ['Tapa'], lecturas: [] }],
+    });
+    renderPage();
+    expect(await screen.findByRole('button', { name: /Conteo legado/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /Conteo legado/ }));
+    expect(await screen.findByRole('heading', { name: 'Conteo legado' })).toBeVisible();
+    expect(screen.queryByText(/Esta versión del API/)).not.toBeInTheDocument();
   });
 
   it('hidrata el resumen al reanudar y deja reintentar si falla el detalle', async () => {
@@ -119,6 +160,45 @@ describe('Conteo C66 web', () => {
     expect(screen.getByText('C66-010')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Mangas no habidas' })).toBeVisible();
     expect(screen.getByText('C66-009')).toBeVisible();
+  });
+
+  it('muestra pieza, color y kilos de cada manga pendiente junto con el total', async () => {
+    mocks.getState.mockResolvedValue({
+      ...state,
+      sesiones: [{
+        id: 'S-C66-PENDING', estado: 'ABIERTA', zona: 'Z1', nombre: 'Tornillo y tuerca', piezas: ['Tornillo'],
+        lecturas: [],
+        pendientes_conteo: ['KG-001', 'KG-002', 'KG-003'],
+        pendientes_detalle: [
+          { codigo: 'KG-001', pieza: 'Tornillo', color: 'Amarillo sólido', color_hex: '#F4A261', neto_kg: '10.100' },
+          { codigo: 'KG-002', pieza: 'Tornillo', color: 'Amarillo sólido', color_hex: '#F4A261', neto_kg: '10.500' },
+          { codigo: 'KG-003', pieza: 'Tuerca', color: 'Lila sólido', neto_kg: null },
+        ],
+      }],
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Tornillo y tuerca/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cerrar sesión' }));
+    expect(await screen.findByText(/3 mangas · 20\.600 kg netos conocidos · 1 sin peso registrado/)).toBeVisible();
+    expect(screen.getAllByText('Amarillo sólido')).toHaveLength(2);
+    expect(screen.getByText('10.100 kg')).toBeVisible();
+    expect(screen.getByText('KG-003')).toBeVisible();
+    expect(screen.getByText('Peso no disponible')).toBeVisible();
+  });
+
+  it('no presenta cero cuando todas las mangas pendientes carecen de peso', async () => {
+    mocks.getState.mockResolvedValue({
+      ...state,
+      sesiones: [{
+        id: 'S-C66-UNKNOWN', estado: 'ABIERTA', zona: 'Z1', nombre: 'Sin pesos', piezas: ['Tapa'], lecturas: [],
+        pendientes_conteo: ['KG-UNKNOWN'], pendientes_detalle: [{ codigo: 'KG-UNKNOWN', pieza: 'Tapa', color: 'Azul', neto_kg: null }],
+      }],
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Sin pesos/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cerrar sesión' }));
+    expect(await screen.findByText(/1 manga · sin peso registrado/)).toBeVisible();
+    expect(screen.queryByText(/0\.000 kg registrados/)).not.toBeInTheDocument();
   });
 
   it('cierra un conteo por piezas sin cobertura cuando la casilla queda sin marcar', async () => {

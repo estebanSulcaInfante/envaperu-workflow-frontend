@@ -351,7 +351,7 @@ function LegacyInventoryMissingReviewScm({ initialResult = null, requestSessionI
               <Typography variant="overline" color="text.secondary" display="block" sx={{ mt: 1 }}>Ajustes locales de inventario</Typography>
               {selectedMovements.length ? <Stack spacing={.5}>{selectedMovements.slice(-5).map((movement) => <Typography variant="body2" key={movement.id || `${movement.codigo}:${movement.tipo}:${movement.fecha || ''}`}>{movement.tipo} · {movement.delta || '0'} kg</Typography>)}</Stack> : <Typography variant="body2" color="text.secondary">No hay movimientos ni ajustes históricos para esta manga.</Typography>}
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>Las salidas, retornos y otros movimientos canónicos se consultan en Kardex.</Typography>
-              <Button href="/almacen/kardex?tab=movements" size="small" sx={{ alignSelf: 'flex-start', mt: .5 }}>Abrir movimientos de Kardex</Button>
+              <Button href="/almacen/kardex-piezas?tab=movements" size="small" sx={{ alignSelf: 'flex-start', mt: .5 }}>Abrir movimientos de Kardex</Button>
             </Box>
           </Stack>
         </Paper>
@@ -385,6 +385,14 @@ function kg(value) {
   return value === null || value === undefined || value === '' ? '—' : `${value} kg`;
 }
 
+function hasKg(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+}
+
+function kgNumber(value) {
+  return hasKg(value) ? Number(value) : 0;
+}
+
 function grossKg(value) {
   return value === null || value === undefined || value === '' ? 'Sin registro' : kg(value);
 }
@@ -409,8 +417,32 @@ function localDateTime(value) {
 }
 
 function sessionSearchText(session) {
-  return [session?.nombre, session?.zona, session?.zona_nombre, ...(Array.isArray(session?.piezas) ? session.piezas : [])]
+  return [session?.nombre, session?.zona, session?.zona_nombre, ...sessionScopeLabels(session)]
     .filter(Boolean).join(' ').toLocaleLowerCase();
+}
+
+function sessionScopeLabels(session) {
+  if (Array.isArray(session?.variantes) && session.variantes.length) {
+    return variantScopeLabels(session.variantes);
+  }
+  return Array.isArray(session?.piezas) ? session.piezas : [];
+}
+
+function variantScopeLabels(items) {
+  const normalized = (Array.isArray(items) ? items : []).map((item) => {
+    const pieza = item?.nombre || item?.pieza || item?.name || '';
+    const color = item?.color || '';
+    const label = [pieza, color].filter(Boolean).join(' · ') || String(item?.codigo || item?.id || item?.articulo_id || 'Variante sin detalle');
+    const code = item?.codigo || item?.id || item?.articulo_id || '';
+    return { label, code: String(code) };
+  });
+  const counts = normalized.reduce((result, item) => result.set(item.label, (result.get(item.label) || 0) + 1), new Map());
+  return normalized.map((item) => counts.get(item.label) > 1 && item.code ? `${item.label} · ${item.code}` : item.label);
+}
+
+function missingKgSummary(value, unknownCount, totalCount) {
+  if (unknownCount >= totalCount && totalCount > 0) return 'sin peso registrado';
+  return `${value.toFixed(3)} kg${unknownCount ? ` · ${unknownCount} sin peso` : ''}`;
 }
 
 function revisionStateLabel(manga) {
@@ -552,6 +584,12 @@ function RevisionSessionsInbox({ initialSessions = null, initialSessionId = '' }
     || Boolean(approvalReceipt?.comprobante || detail?.comprobante || selectedSession?.comprobante);
   const blockedMangas = mangas.filter((manga) => manga.bloquea_sesion === true
     || (String(manga.estado || '').toUpperCase() === 'NO_HABIDA' && manga.bloquea_sesion == null && manga.aprobable === false));
+  const missingRows = mangas.filter((manga) => String(manga.estado || '').toUpperCase() === 'NO_HABIDA');
+  const missingKg = missingRows.reduce((total, manga) => total + kgNumber(manga.neto_kg), 0);
+  const missingWithoutWeight = missingRows.filter((manga) => !hasKg(manga.neto_kg)).length;
+  const currentMissingCount = mangas.length > 0
+    ? missingRows.length
+    : (selectedSession?.no_habidas_vigentes ?? selectedSession?.no_habidas ?? 0);
   const adjustmentRows = mangas.filter((manga) => manga.estado === 'NO_HABIDA' || proposedDelta(manga) !== 0);
   const proposedKg = adjustmentRows.reduce((grams, manga) => grams + Math.round(proposedDelta(manga) * 1000), 0) / 1000;
   const canApprove = detail?.puede_aprobar === true && blockedMangas.length === 0
@@ -575,6 +613,7 @@ function RevisionSessionsInbox({ initialSessions = null, initialSessionId = '' }
   const adjustedKg = receiptMovements.length
     ? receiptMovements.reduce((grams, movement) => grams + Math.round(Number(movement.delta_kg) * 1000), 0) / 1000
     : -(Number(receipt?.kg_descontados) || 0);
+  const selectedStatus = sessionStatus(selectedSession);
 
   const approve = async () => {
     if (!detail?.sesion?.id || !canApprove || busy) return;
@@ -658,7 +697,7 @@ function RevisionSessionsInbox({ initialSessions = null, initialSessionId = '' }
                 const isSelected = String(session.id) === selectedId;
                 return <Box component="li" key={session.id}>
                   <Button fullWidth variant={isSelected ? 'contained' : 'outlined'} color={isSelected ? 'primary' : 'inherit'} onClick={() => openSession(session)} disabled={busy === 'approve'} aria-label={`Abrir ${session.nombre || session.id}`} sx={{ justifyContent: 'space-between', textAlign: 'left', alignItems: 'flex-start', gap: 1, py: 1.25, minWidth: 0 }}>
-                    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}><Typography component="span" variant="body2" fontWeight={800} display="block" sx={{ overflowWrap: 'anywhere' }}>{session.nombre || session.id}</Typography><Typography component="span" variant="caption" color={isSelected ? 'inherit' : 'text.secondary'} display="block" sx={{ overflowWrap: 'anywhere' }}>{physicalZoneName(session)} · {session.piezas?.join(', ') || 'Piezas no informadas'}</Typography><Typography component="span" variant="caption" color={isSelected ? 'inherit' : 'text.secondary'} display="block">Solicitada: {localDateTime(session.solicitada_at)}</Typography></Box>
+                    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}><Typography component="span" variant="body2" fontWeight={800} display="block" sx={{ overflowWrap: 'anywhere' }}>{session.nombre || session.id}</Typography><Typography component="span" variant="caption" color={isSelected ? 'inherit' : 'text.secondary'} display="block" sx={{ overflowWrap: 'anywhere' }}>{physicalZoneName(session)} · {sessionScopeLabels(session).join(', ') || 'Piezas no informadas'}</Typography><Typography component="span" variant="caption" color={isSelected ? 'inherit' : 'text.secondary'} display="block">Solicitada: {localDateTime(session.solicitada_at)}</Typography></Box>
                     <Chip size="small" label={status.label} color={status.color} sx={{ flexShrink: 0 }} />
                   </Button>
                 </Box>;
@@ -693,21 +732,32 @@ function RevisionSessionsInbox({ initialSessions = null, initialSessionId = '' }
           {detailLoading && <Stack spacing={2}><Skeleton variant="rounded" height={100} /><Skeleton variant="rounded" height={240} /></Stack>}
           {!detailLoading && !detail && (detailError ? <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => selectedSession && openSession(selectedSession)}>Reintentar detalle</Button>}>{detailError}</Alert> : <Alert severity="info">Selecciona una sesión para consultar su corte y estado vigente.</Alert>)}
           {!detailLoading && detail && <Stack spacing={2}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'flex-start' }} justifyContent="space-between" gap={1}>
-              <Box><Typography variant="body2" color="text.secondary">Consulta el corte y confirma el estado vigente de cada manga.</Typography></Box>
-              <Chip label={sessionStatus(selectedSession).label} color={sessionStatus(selectedSession).color} />
+            <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'flex-start' }} justifyContent="space-between" gap={.25}>
+              <Typography variant="body2" color="text.secondary">Consulta el estado vigente de cada manga.</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ textAlign: { sm: 'right' } }}>
+                {selectedStatus.label} · Corte {localDateTime(selectedSession?.corte_at || selectedSession?.solicitada_at)}
+              </Typography>
             </Stack>
-            <Stack direction="row" flexWrap="wrap" gap={1} aria-label="Resumen de sesión">
-              <Chip variant="outlined" label={`Esperadas: ${selectedSession?.esperadas ?? 0}`} />
-              <Chip variant="outlined" label={`Encontradas: ${selectedSession?.encontradas ?? 0}`} />
-              <Chip variant="outlined" label={`No habidas: ${selectedSession?.no_habidas ?? 0}`} />
-              <Chip variant="outlined" label={`Corte: ${localDateTime(selectedSession?.corte_at || selectedSession?.solicitada_at)}`} />
-              <Chip variant="outlined" color={isApproved ? 'success' : adjustmentRows.length ? 'warning' : 'default'} label={`${isApproved ? 'Ajuste aplicado' : 'Ajuste propuesto'} · ${signedKg(isApproved ? adjustedKg : proposedKg)}`} />
-            </Stack>
+            <Box aria-label="Resumen de sesión">
+              <Typography variant="body2" sx={{ mb: .75 }}>
+                {selectedSession?.esperadas ?? 0} esperadas · {selectedSession?.encontradas ?? 0} encontradas · {currentMissingCount} no habidas vigentes
+              </Typography>
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(2, minmax(0, 1fr))' }, gap: .75 }}>
+                <Paper variant="outlined" sx={{ p: 1, bgcolor: 'background.default' }}>
+                  <Typography variant="caption" color="text.secondary" display="block">Neto de no habidas</Typography>
+                  <Typography variant="body2" fontWeight={850}>{missingKgSummary(missingKg, missingWithoutWeight, missingRows.length)}</Typography>
+                </Paper>
+                <Paper variant="outlined" sx={{ p: 1, bgcolor: 'background.default' }}>
+                  <Typography variant="caption" color="text.secondary" display="block">{isApproved ? 'Ajuste aplicado' : 'Ajuste propuesto'}</Typography>
+                  <Typography variant="body2" fontWeight={850}>{signedKg(isApproved ? adjustedKg : proposedKg)}</Typography>
+                </Paper>
+              </Box>
+            </Box>
             <Box>
               <Typography component="h3" variant="subtitle1" fontWeight={850}>Mangas por pieza y color</Typography>
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: .25 }}>El ajuste se calcula al revisar las faltantes y los repesajes.</Typography>
               {mobile && <Stack spacing={1} sx={{ mt: 1 }}>
-                {groupedMangas.map((group) => <Box key={group.pieza}><Typography variant="subtitle2" fontWeight={850} sx={{ mb: .75 }}>{group.pieza}</Typography><Stack spacing={1}>{group.mangas.map((manga) => { const status = sessionStatus(manga); return <Paper key={manga.codigo} variant="outlined" sx={{ p: 1.25 }}><Stack spacing={.75}><Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={1}><Typography variant="body2" fontWeight={850} sx={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{manga.codigo}</Typography><Chip size="small" label={revisionStateLabel(manga)} color={status.color} /></Stack><Typography variant="body2">{manga.color || 'Color no informado'}</Typography><MangaWeights manga={manga} /><Typography variant="caption" color="text.secondary">{mangaExplanation(manga)}</Typography></Stack></Paper>; })}</Stack></Box>)}
+                {groupedMangas.map((group) => <Box key={group.pieza}><Typography variant="subtitle2" fontWeight={850} sx={{ mb: .75 }}>{group.pieza}</Typography><Stack spacing={1}>{group.mangas.map((manga) => { const status = sessionStatus(manga); return <Paper key={manga.codigo} variant="outlined" sx={{ p: 1.25 }}><Stack spacing={.75}><Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', columnGap: 1, rowGap: .15, alignItems: 'start' }}><Typography variant="caption" color="text.secondary" display="block" sx={{ minWidth: 0 }}>{manga.pieza || group.pieza}</Typography><Chip size="small" label={revisionStateLabel(manga)} color={status.color} sx={{ gridColumn: 2, gridRow: '1 / span 2' }} /><Typography variant="body2" fontWeight={850} sx={{ gridColumn: '1 / -1', overflowWrap: 'anywhere', userSelect: 'text' }}>{manga.codigo}</Typography></Box><Typography variant="body2">{manga.color || 'Color no informado'}</Typography><MangaWeights manga={manga} /><Typography variant="caption" color="text.secondary">{mangaExplanation(manga)}</Typography></Stack></Paper>; })}</Stack></Box>)}
                 {!groupedMangas.length && <Typography color="text.secondary">No hay mangas para esta sesión.</Typography>}
               </Stack>}
               {!mobile && <Box sx={{ overflowX: 'auto', maxWidth: '100%', minWidth: 0, mt: 1 }}>
