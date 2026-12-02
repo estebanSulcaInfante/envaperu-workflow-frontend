@@ -349,6 +349,111 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByText(/Rojo no es color/)).toBeVisible();
   });
 
+  it('muestra el último movimiento real y enlaza al saldo exacto sin fabricar fechas', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage([
+      {
+        id: 'saldo-pieza-color-1',
+        pieza_id: '2',
+        articulo: { codigo: 'PZ-ASA-AZ', nombre: 'Asa azul', clase: 'PIEZA_COLOR' },
+        pieza_nombre: 'Asa',
+        color_nombre: 'Azul',
+        ubicacion: { codigo: 'PZ-A1', nombre: 'Rack A1' },
+        cantidad_fisica: '12.000', cantidad_libre: '12.000', unidad: 'KG',
+        ultimo_movimiento_at: '2026-11-30T15:00:00Z',
+      },
+      {
+        id: 'saldo-wip-sin-movimientos',
+        articulo_id: 'wip-article-1',
+        articulo: { codigo: 'WIP-01', nombre: 'Cuerpo WIP', clase: 'SUBENSAMBLE_WIP' },
+        pieza_nombre: 'Cuerpo WIP',
+        ubicacion: { codigo: 'PZ-A2', nombre: 'Rack A2' },
+        cantidad_fisica: '4.000', cantidad_libre: '4.000', unidad: 'KG',
+        ultimo_movimiento_at: null,
+      },
+    ]));
+
+    renderView('/almacen/kardex-piezas?q=previo&fecha_desde=2026-11-01&limite=50');
+
+    const movementLink = await screen.findByRole('link', { name: /Último movimiento.*Asa/i });
+    expect(movementLink).toHaveAttribute('href', expect.stringContaining('tab=movements&pieza_label=Pieza%3A+Asa&pieza_id=2'));
+    expect(movementLink).not.toHaveAttribute('href', expect.stringContaining('saldo_id='));
+    expect(movementLink).toHaveTextContent('30/11/2026, 10:00');
+    expect(screen.getByText('Sin movimientos')).toBeVisible();
+    expect(within(screen.getByRole('table', { name: 'Saldo registrado' })).queryByText('Actualizado')).not.toBeInTheDocument();
+    expect(screen.queryByText('01/11/2026')).not.toBeInTheDocument();
+  });
+
+  it('construye el filtro canónico WIP desde articulo_scm_id y conserva respaldo ARTICULO', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage([
+      {
+        id: 'saldo-wip-1', articulo_scm_id: '77', pieza_clave: 'WIP:77',
+        articulo: { codigo: 'WIP-77', nombre: 'Cuerpo WIP', clase: 'SUBENSAMBLE_WIP' },
+        ubicacion: { codigo: 'WIP-A1', nombre: 'WIP A1' }, unidad: 'KG',
+        ultimo_movimiento_at: '2026-11-30T15:00:00Z',
+      },
+      {
+        id: 'saldo-articulo-historico', pieza_clave: 'ARTICULO:88',
+        articulo: { codigo: 'WIP-88', nombre: 'Histórico WIP', clase: 'SUBENSAMBLE_WIP' },
+        ubicacion: { codigo: 'WIP-A2', nombre: 'WIP A2' }, unidad: 'KG',
+        ultimo_movimiento_at: '2026-11-30T15:00:00Z',
+      },
+    ]));
+    renderView();
+
+    expect(await screen.findByRole('link', { name: /Último movimiento de WIP: Cuerpo WIP/i })).toHaveAttribute(
+      'href', expect.stringContaining('pieza_id=WIP%3A77'),
+    );
+    expect(screen.getByRole('link', { name: /Último movimiento de Artículo: Histórico WIP/i })).toHaveAttribute(
+      'href', expect.stringContaining('pieza_id=ARTICULO%3A88'),
+    );
+  });
+
+  it('al abrir el último movimiento limpia filtros previos, conserva historial y consulta saldo_id', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage([{
+      id: 'saldo-exacto',
+      pieza_id: 'PIEZA:44',
+      articulo: { codigo: 'PZ-EXACTA', nombre: 'Pieza exacta', clase: 'PIEZA_COLOR' },
+      pieza_nombre: 'Pieza exacta',
+      ubicacion: { codigo: 'PZ-A1', nombre: 'Rack A1' },
+      cantidad_fisica: '5.000', cantidad_libre: '5.000', unidad: 'KG',
+      ultimo_movimiento_at: '2026-11-30T15:00:00Z',
+    }]));
+    inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [] });
+
+    renderView('/almacen/kardex-piezas?q=previo&ubicacion=PZ-A1&fecha_desde=2026-11-01&fecha_hasta=2026-11-30&limite=100&cursor=old', { probe: true });
+    await userEvent.click(await screen.findByRole('link', { name: /Último movimiento.*Pieza exacta/i }));
+
+    expect(screen.getByTestId('location-search')).toHaveTextContent('tab=movements&pieza_label=Pieza%3A+Pieza+exacta&pieza_id=PIEZA%3A44');
+    expect(screen.getByLabelText('Buscar pieza o WIP')).toHaveValue('');
+    expect(screen.getByLabelText('Desde')).toHaveValue('');
+    expect(screen.getByLabelText('Hasta')).toHaveValue('');
+    await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
+      expect.objectContaining({ pieza_id: 'PIEZA:44', limite: 25, ordenar: 'RECIENTES' }),
+    ));
+    expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
+      expect.not.objectContaining({ q: expect.anything(), ubicacion: expect.anything(), fecha_desde: expect.anything(), fecha_hasta: expect.anything(), cursor: expect.anything(), saldo_id: expect.anything() }),
+    );
+  });
+
+  it('expone y permite quitar el filtro de pieza, y lo usa para Excel', async () => {
+    inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [] });
+    inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'movimientos.xlsx' });
+    renderView('/almacen/kardex-piezas?tab=movements&pieza_id=PIEZA%3A2&pieza_label=Pieza%3A+Asa');
+
+    expect(await screen.findByRole('status', { name: /Filtro de pieza activo/i })).toHaveTextContent('Pieza: Asa');
+    expect(screen.queryByText('PIEZA:2')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Descargar movimientos en Excel' }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith('PIEZA:2', expect.objectContaining({
+      params: expect.objectContaining({ tabla: 'movimientos', pieza_id: 'PIEZA:2' }),
+    })));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Quitar filtro de pieza' }));
+    expect(screen.queryByRole('status', { name: /Filtro de pieza activo/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ saldo_id: expect.anything() }),
+    ));
+  });
+
   it('muestra metadata explícita también en movimientos y mantiene la acción de exportación directa', async () => {
     inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [{
       id: 'mov-meta', created_at: '2026-11-30T15:00:00Z', articulo_codigo: 'PZ-01',

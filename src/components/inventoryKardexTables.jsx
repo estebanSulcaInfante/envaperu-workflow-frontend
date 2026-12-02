@@ -2,6 +2,7 @@ import {
   Alert,
   Box,
   Chip,
+  Link as MuiLink,
   Stack,
   Table,
   TableBody,
@@ -12,6 +13,7 @@ import {
   Typography,
   useMediaQuery,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 
 const number = (value) => Number(value || 0);
 const inventoryUnit = (item) =>
@@ -27,6 +29,41 @@ const articleName = (item) => item?.articulo_nombre || item?.articulo?.nombre ||
 const articleCode = (item) => item?.articulo_codigo || item?.articulo?.codigo || '—';
 const isWip = (item) => String(item?.clase || item?.articulo?.clase || '').toUpperCase().includes('WIP');
 const pieceOrWipName = (item) => item?.pieza_nombre || (isWip(item) ? articleName(item) : 'Sin registro');
+const validDate = (value) => {
+  if (!value) return false;
+  return !Number.isNaN(new Date(value).valueOf());
+};
+
+function LastMovementCell({ item }) {
+  const timestamp = item?.ultimo_movimiento_at;
+  if (!validDate(timestamp)) {
+    return <Typography variant="body2" color="text.secondary">Sin movimientos</Typography>;
+  }
+
+  const label = displayMovementDate(timestamp);
+  const pieceId = item?.pieza_id;
+  const wipId = isWip(item) && !pieceId ? item?.articulo_scm_id : null;
+  const pieceKey = !pieceId && !wipId ? item?.pieza_clave : null;
+  const filterId = pieceId || (wipId ? `WIP:${wipId}` : pieceKey);
+  if (!filterId) return <Typography variant="body2">{label}</Typography>;
+
+  const pieceName = pieceOrWipName(item);
+  const isArticleFallback = String(pieceKey || '').toUpperCase().startsWith('ARTICULO:');
+  const filterLabel = `${isArticleFallback ? 'Artículo' : isWip(item) ? 'WIP' : 'Pieza'}: ${isArticleFallback ? articleName(item) : pieceName}`;
+  const params = new URLSearchParams({ tab: 'movements', pieza_label: filterLabel });
+  params.set('pieza_id', String(filterId));
+  return (
+    <MuiLink
+      component={RouterLink}
+      to={`/almacen/kardex-piezas?${params.toString()}`}
+      aria-label={`Último movimiento de ${filterLabel}: ${label}`}
+      title={`Ver todos los movimientos de ${filterLabel}`}
+      sx={{ display: 'inline-block', overflowWrap: 'anywhere' }}
+    >
+      {label}
+    </MuiLink>
+  );
+}
 
 function ColorLabel({ name, hex }) {
   const validHex = typeof hex === 'string' && COLOR_HEX.test(hex.trim()) ? hex.trim() : null;
@@ -64,6 +101,7 @@ export function BalanceGrid({
   compact = false,
   ariaLabel = 'Saldos del Kardex',
   showPieceMetadata = false,
+  showLastMovementLink = false,
 }) {
   const narrowViewport = useMediaQuery('(max-width:899px)');
   const compactLayout = compact && narrowViewport;
@@ -122,9 +160,18 @@ export function BalanceGrid({
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
                       Reservado: {reserved} {unit} · No disponible: {unavailable} {unit}
                     </Typography>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                      Actualizado: {displayDate(item.updated_at)}
-                    </Typography>
+                    {showLastMovementLink ? (
+                      <Box component="span" sx={{ display: 'block', mt: 0.5 }}>
+                        <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          Último movimiento:
+                        </Typography>
+                        <LastMovementCell item={item} />
+                      </Box>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                        Actualizado: {displayDate(item.updated_at)}
+                      </Typography>
+                    )}
                   </TableCell>
                   <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                     {physical} {unit}
@@ -142,7 +189,7 @@ export function BalanceGrid({
             })}
             {!busy && items.length === 0 && (
               <TableRow>
-                <TableCell colSpan={3}>
+                <TableCell colSpan={3 + (showLastMovementLink ? 1 : 0)}>
                   <Alert severity="info">{emptyMessage}</Alert>
                 </TableCell>
               </TableRow>
@@ -200,7 +247,7 @@ export function BalanceGrid({
                 <TableCell align="right">Libre</TableCell>
               </>
             )}
-            <TableCell>Actualizado</TableCell>
+            <TableCell>{showLastMovementLink ? 'Último movimiento' : 'Actualizado'}</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -282,13 +329,15 @@ export function BalanceGrid({
                     </TableCell>
                   </>
                 )}
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>{displayDate(item.updated_at)}</TableCell>
+                <TableCell sx={{ minWidth: showLastMovementLink ? 170 : undefined, whiteSpace: showLastMovementLink ? 'normal' : 'nowrap' }}>
+                  {showLastMovementLink ? <LastMovementCell item={item} /> : displayDate(item.updated_at)}
+                </TableCell>
               </TableRow>
             );
           })}
           {!busy && items.length === 0 && (
             <TableRow>
-              <TableCell colSpan={showPieceMetadata ? 10 : 9}>
+                <TableCell colSpan={showPieceMetadata ? 10 : 9}>
                 <Alert severity="info">{emptyMessage}</Alert>
               </TableCell>
             </TableRow>

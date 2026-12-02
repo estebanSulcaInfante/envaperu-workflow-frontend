@@ -96,6 +96,8 @@ const readUrlFilters = (params) => {
     availability: AVAILABILITY_FILTERS.includes(params.get('disponibilidad'))
       ? params.get('disponibilidad')
       : 'TODOS',
+    pieceId: params.get('pieza_id') || '',
+    pieceLabel: params.get('pieza_label') || '',
     dateFrom: params.get('fecha_desde') || '',
     dateTo: params.get('fecha_hasta') || '',
     sort: allowedSorts.includes(requestedSort) ? requestedSort : tab === 'movements' ? 'RECIENTES' : 'CODIGO',
@@ -454,6 +456,8 @@ function PiecesKardexWorkspace({ can }) {
     q: debouncedQuery,
     location,
     availability,
+    pieceId,
+    pieceLabel,
     dateFrom,
     dateTo,
     sort,
@@ -473,6 +477,7 @@ function PiecesKardexWorkspace({ can }) {
     availability,
     activeTab === 'movements' ? dateFrom : '',
     activeTab === 'movements' ? dateTo : '',
+    activeTab === 'movements' ? pieceId : '',
     sort,
     rowsPerPage,
   ]);
@@ -517,6 +522,7 @@ function PiecesKardexWorkspace({ can }) {
       ...(table !== 'initial' && debouncedQuery ? { q: debouncedQuery } : {}),
       ...(table === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
       ...(table === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
+      ...(table === 'movements' && pieceId ? { pieza_id: pieceId } : {}),
       ...(table !== 'initial' ? { ordenar: sort } : {}),
       ...specificParams,
     };
@@ -528,7 +534,7 @@ function PiecesKardexWorkspace({ can }) {
     setExportError('');
     setExportNotice('');
     try {
-      const workbook = await exportarKardexPiezasScm(undefined, { signal: controller.signal, params: exportParams });
+      const workbook = await exportarKardexPiezasScm(pieceId || undefined, { signal: controller.signal, params: exportParams });
       if (!mountedRef.current || controller.signal.aborted) return;
       const objectUrl = globalThis.URL?.createObjectURL?.(workbook.blob);
       if (!objectUrl) throw new Error('El navegador no pudo preparar el archivo Excel.');
@@ -608,6 +614,7 @@ function PiecesKardexWorkspace({ can }) {
       ...(activeTab === 'balances' ? { disponibilidad: availability } : {}),
       ...(activeTab === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
       ...(activeTab === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
+      ...(activeTab === 'movements' && pieceId ? { pieza_id: pieceId } : {}),
       ordenar: sort,
       limite: rowsPerPage,
       ...(cursor ? { cursor } : {}),
@@ -647,7 +654,7 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, requestKey, refreshVersion, rowsPerPage, sort]);
+  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, pieceId, requestKey, refreshVersion, rowsPerPage, sort]);
 
   const totals = useMemo(() => summarize(summary), [summary]);
   const locationOptions = useMemo(() => {
@@ -676,10 +683,15 @@ function PiecesKardexWorkspace({ can }) {
     if (tab === 'initial') {
       globalThis.clearTimeout(queryTimer.current);
       setDraft(null);
-      updateUrl({ q: query.trim(), vista: 'inventario', tab: null }, false);
+      updateUrl({ q: query.trim(), vista: 'inventario', tab: null, pieza_id: null, pieza_label: null }, false);
       return;
     }
-    changeFilters({ vista: null, tab, ordenar: null }, false);
+    changeFilters({
+      vista: null,
+      tab,
+      ordenar: null,
+      ...(tab === 'balances' ? { pieza_id: null, pieza_label: null } : {}),
+    }, false);
   };
 
   const handleQueryChange = (event) => {
@@ -949,6 +961,20 @@ function PiecesKardexWorkspace({ can }) {
                     {dateRangeError} Corrige Desde/Hasta o selecciona Todas las fechas.
                   </Alert>
                 )}
+                {activeTab === 'movements' && pieceId && (
+                  <Alert
+                    severity="info"
+                    role="status"
+                    aria-label="Filtro de pieza activo"
+                    action={(
+                      <Button color="inherit" size="small" onClick={() => changeFilters({ pieza_id: null, pieza_label: null })}>
+                        Quitar filtro de pieza
+                      </Button>
+                    )}
+                  >
+                    Movimientos de <strong>{pieceLabel || 'la pieza seleccionada'}</strong>
+                  </Alert>
+                )}
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
                   <Typography variant="body2" color="text.secondary">
                     <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visibles
@@ -980,6 +1006,7 @@ function PiecesKardexWorkspace({ can }) {
                   ariaLabel="Saldo registrado"
                   balanceLabel="Saldo registrado"
                   showPieceMetadata
+                  showLastMovementLink
                   emptyMessage={
                     debouncedQuery || location !== 'TODAS' || availability !== 'TODOS'
                       ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
