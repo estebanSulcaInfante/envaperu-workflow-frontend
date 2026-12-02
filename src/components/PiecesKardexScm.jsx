@@ -1,5 +1,6 @@
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
@@ -96,7 +97,10 @@ const readUrlFilters = (params) => {
     availability: AVAILABILITY_FILTERS.includes(params.get('disponibilidad'))
       ? params.get('disponibilidad')
       : 'TODOS',
-    pieceId: params.get('pieza_id') || '',
+    pieceIds: String(params.get('pieza_id') || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
     pieceLabel: params.get('pieza_label') || '',
     dateFrom: params.get('fecha_desde') || '',
     dateTo: params.get('fecha_hasta') || '',
@@ -105,6 +109,91 @@ const readUrlFilters = (params) => {
       ? Number(params.get('limite'))
       : DEFAULT_FILTERS.limit,
   };
+};
+
+const pieceIdsParam = (pieceIds) => (Array.isArray(pieceIds) ? pieceIds.filter(Boolean).join(',') : String(pieceIds || '').trim());
+
+const canonicalDisplayId = (value) => {
+  const raw = String(value || '').trim();
+  return raw && !raw.includes(':') && /^\d+$/.test(raw) ? `PIEZA:${raw}` : raw.toUpperCase();
+};
+
+const optionIdentity = (option) => String(option?.id || '').trim();
+
+const articleClassLabel = (article) => {
+  const raw = String(article?.clase || article?.class_name || article?.tipo || article?.id || '').toUpperCase();
+  return raw.includes('WIP') ? 'Artículo WIP' : 'Artículo pieza-color';
+};
+
+const articleOptionId = (article) => {
+  const rawId = article?.id ?? article?.articulo_scm_id ?? article?.articulo_id;
+  if (rawId === null || rawId === undefined || rawId === '') return '';
+  const value = String(rawId);
+  if (value.includes(':')) return value.toUpperCase();
+  return `${articleClassLabel(article) === 'Artículo WIP' ? 'WIP' : 'ARTICULO'}:${value}`;
+};
+
+const masterOptionId = (piece) => {
+  const rawId = piece?.id ?? piece?.pieza_id;
+  if (rawId === null || rawId === undefined || rawId === '') return '';
+  const value = String(rawId);
+  return value.includes(':') ? value.toUpperCase() : `PIEZA:${value}`;
+};
+
+const selectorOptions = (summary) => {
+  const articles = (Array.isArray(summary?.articulos) ? summary.articulos : [])
+    .map((article) => {
+      const id = articleOptionId(article);
+      if (!id) return null;
+      const kind = articleClassLabel(article);
+      const label = article?.nombre || article?.articulo_nombre || article?.codigo || id;
+      return {
+        id,
+        label,
+        shortLabel: label,
+        group: kind,
+        detail: [article?.codigo, article?.nombre].filter(Boolean).join(' · '),
+        optionLabel: `${kind} · ${label}`,
+        optionType: 'article',
+      };
+    })
+    .filter(Boolean);
+  const masters = (Array.isArray(summary?.piezas) ? summary.piezas : [])
+    .map((piece) => {
+      const id = masterOptionId(piece);
+      if (!id) return null;
+      const label = piece?.nombre || piece?.pieza_nombre || piece?.codigo || id;
+      return {
+        id,
+        label,
+        shortLabel: label,
+        group: 'Piezas maestras',
+        detail: 'Todos los colores',
+        optionLabel: `Pieza maestra · ${label}`,
+        optionType: 'master',
+      };
+    })
+    .filter(Boolean);
+  const unique = new Map();
+  [...articles, ...masters].forEach((option) => {
+    if (!unique.has(option.id)) unique.set(option.id, option);
+  });
+  return [...unique.values()].sort((left, right) => left.label.localeCompare(right.label, 'es'));
+};
+
+const selectedFromUrl = (pieceIds, pieceLabel, options) => {
+  const legacyLabels = String(pieceLabel || '').split(' · ').map((value) => value.trim()).filter(Boolean);
+  return pieceIds.map((id, index) => {
+    const canonicalId = canonicalDisplayId(id);
+    return options.find((option) => option.id === canonicalId) || {
+      id: canonicalId,
+      label: legacyLabels[index] || canonicalId,
+      shortLabel: legacyLabels[index] || canonicalId,
+      group: 'Selección actual',
+      detail: 'Filtro heredado',
+      optionType: 'legacy',
+    };
+  });
 };
 
 const number = (value) => Number(value || 0);
@@ -131,6 +220,10 @@ const formatRepesaje = (value) => value === null || value === undefined || value
 const formatDate = (value) => value
   ? new Date(value).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })
   : 'Sin registro';
+
+const formatLimaDate = (value) => value
+  ? new Date(value).toLocaleString('es-PE', { timeZone: 'America/Lima' })
+  : 'No informado';
 
 const initialZoneKey = (item) => item?.zona_codigo || PENDING_ZONE;
 
@@ -435,7 +528,7 @@ function SummaryCards({ totals, asOf, loading, error, hasData, onRetry }) {
           </Paper>
         ))}
         <Typography variant="caption" color="text.secondary" sx={{ flexBasis: '100%' }}>
-          Actualizado: {asOf ? new Date(asOf).toLocaleString('es-PE') : 'No informado'}
+              Actualizado: {formatLimaDate(asOf)} (Lima)
         </Typography>
       </Stack>
     </>
@@ -456,17 +549,20 @@ function PiecesKardexWorkspace({ can }) {
     q: debouncedQuery,
     location,
     availability,
-    pieceId,
+    pieceIds,
     pieceLabel,
     dateFrom,
     dateTo,
     sort,
     limit: rowsPerPage,
   } = readUrlFilters(searchParams);
+  const pieceIdsKey = pieceIdsParam(pieceIds);
   const urlKey = searchParams.toString();
   const inventoryView = ['inventario', 'inventario-inicial'].includes(searchParams.get('vista'));
   const selectedTab = inventoryView ? 'initial' : activeTab;
   const [draft, setDraft] = useState(null);
+  const [pieceOpen, setPieceOpen] = useState(false);
+  const pieceSearchOrigin = useRef(debouncedQuery);
   const query = draft?.urlKey === urlKey ? draft.value : debouncedQuery;
   const queryTimer = useRef(null);
   const dateRangeError = activeTab === 'movements' ? dateRangeMessage(dateFrom, dateTo) : '';
@@ -477,7 +573,7 @@ function PiecesKardexWorkspace({ can }) {
     availability,
     activeTab === 'movements' ? dateFrom : '',
     activeTab === 'movements' ? dateTo : '',
-    activeTab === 'movements' ? pieceId : '',
+    pieceIdsKey,
     sort,
     rowsPerPage,
   ]);
@@ -506,6 +602,11 @@ function PiecesKardexWorkspace({ can }) {
   const summaryBusy = summaryResult?.version !== refreshVersion;
   const summaryError = summaryResult?.error;
   const asOf = summary.as_of;
+  const pieceOptions = useMemo(() => selectorOptions(summary), [summary]);
+  const selectedPieceOptions = useMemo(
+    () => selectedFromUrl(pieceIdsKey ? pieceIdsKey.split(',').filter(Boolean) : [], pieceLabel, pieceOptions),
+    [pieceIdsKey, pieceLabel, pieceOptions],
+  );
 
   const refresh = () => {
     setRefreshVersion((value) => value + 1);
@@ -522,7 +623,7 @@ function PiecesKardexWorkspace({ can }) {
       ...(table !== 'initial' && debouncedQuery ? { q: debouncedQuery } : {}),
       ...(table === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
       ...(table === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
-      ...(table === 'movements' && pieceId ? { pieza_id: pieceId } : {}),
+      ...(pieceIdsKey ? { pieza_id: pieceIdsKey } : {}),
       ...(table !== 'initial' ? { ordenar: sort } : {}),
       ...specificParams,
     };
@@ -534,7 +635,7 @@ function PiecesKardexWorkspace({ can }) {
     setExportError('');
     setExportNotice('');
     try {
-      const workbook = await exportarKardexPiezasScm(pieceId || undefined, { signal: controller.signal, params: exportParams });
+      const workbook = await exportarKardexPiezasScm(pieceIdsKey || undefined, { signal: controller.signal, params: exportParams });
       if (!mountedRef.current || controller.signal.aborted) return;
       const objectUrl = globalThis.URL?.createObjectURL?.(workbook.blob);
       if (!objectUrl) throw new Error('El navegador no pudo preparar el archivo Excel.');
@@ -614,7 +715,7 @@ function PiecesKardexWorkspace({ can }) {
       ...(activeTab === 'balances' ? { disponibilidad: availability } : {}),
       ...(activeTab === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
       ...(activeTab === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
-      ...(activeTab === 'movements' && pieceId ? { pieza_id: pieceId } : {}),
+      ...(pieceIdsKey ? { pieza_id: pieceIdsKey } : {}),
       ordenar: sort,
       limite: rowsPerPage,
       ...(cursor ? { cursor } : {}),
@@ -654,7 +755,7 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, pieceId, requestKey, refreshVersion, rowsPerPage, sort]);
+  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, pieceIdsKey, requestKey, refreshVersion, rowsPerPage, sort]);
 
   const totals = useMemo(() => summarize(summary), [summary]);
   const locationOptions = useMemo(() => {
@@ -676,27 +777,45 @@ function PiecesKardexWorkspace({ can }) {
   const changeFilters = (updates, replace = true) => {
     globalThis.clearTimeout(queryTimer.current);
     setDraft(null);
-    updateUrl({ q: query.trim(), ...updates }, replace);
+    updateUrl({ q: selectedPieceOptions.length ? debouncedQuery : query.trim(), ...updates }, replace);
   };
 
   const changeTab = (tab) => {
     if (tab === 'initial') {
       globalThis.clearTimeout(queryTimer.current);
       setDraft(null);
-      updateUrl({ q: query.trim(), vista: 'inventario', tab: null, pieza_id: null, pieza_label: null }, false);
+      updateUrl({ q: query.trim(), vista: 'inventario', tab: null }, false);
       return;
     }
     changeFilters({
       vista: null,
       tab,
       ordenar: null,
-      ...(tab === 'balances' ? { pieza_id: null, pieza_label: null } : {}),
     }, false);
   };
 
-  const handleQueryChange = (event) => {
-    const value = event.target.value;
+  const handlePieceSelection = (_event, nextValue) => {
+    const exactSelections = nextValue.filter((value) => value && typeof value === 'object' && value.id);
+    const freeText = nextValue.find((value) => typeof value === 'string' && value.trim());
+    globalThis.clearTimeout(queryTimer.current);
+    setDraft(null);
+    updateUrl({
+      q: freeText ? freeText.trim() : pieceSearchOrigin.current,
+      pieza_id: exactSelections.length ? exactSelections.map((value) => optionIdentity(value)).join(',') : null,
+      // The summary is the source of truth for labels. Keep legacy pieza_label
+      // only when readUrlFilters supplied it; new selections stay URL-compact.
+      pieza_label: null,
+    });
+  };
+
+  const handlePieceInputChange = (_event, value, reason) => {
+    if (reason === 'reset') return;
+    setPieceOpen(true);
     setDraft({ urlKey, value });
+    // Once an exact chip is selected, typing only searches the option list.
+    // Keep the table's q stable until free text is explicitly committed with
+    // Enter (freeSolo onChange), so adding a second color never hides rows.
+    if (selectedPieceOptions.length) return;
     globalThis.clearTimeout(queryTimer.current);
     queryTimer.current = globalThis.setTimeout(() => {
       setDraft(null);
@@ -835,7 +954,7 @@ function PiecesKardexWorkspace({ can }) {
                     }
                   >
                     No se pudo actualizar. Mostrando la última respuesta válida (
-                    {lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString('es-PE') : 'hora no informada'}).
+                    {lastUpdatedAt ? `${formatLimaDate(lastUpdatedAt)} (Lima)` : 'hora no informada'}).
                   </Alert>
                 )}
                 <SummaryCards
@@ -847,25 +966,78 @@ function PiecesKardexWorkspace({ can }) {
                   onRetry={refresh}
                 />
                 <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ width: '100%' }}>
-                  <TextField
+                  <Autocomplete
+                    multiple
+                    freeSolo
+                    disableCloseOnSelect
                     fullWidth
                     size="small"
-                    label="Buscar pieza o WIP"
-                    placeholder={
-                      activeTab === 'movements' ? 'Código, nombre, ubicación o referencia' : 'Código, nombre o ubicación'
-                    }
-                    value={query}
-                    onChange={handleQueryChange}
-                    sx={{ flex: 2, minWidth: { lg: 320 } }}
-                    slotProps={{
-                      input: {
-                        startAdornment: (
-                          <InputAdornment position="start">
-                            <SearchIcon fontSize="small" />
-                          </InputAdornment>
-                        ),
-                      },
+                    options={pieceOptions}
+                    value={selectedPieceOptions}
+                    inputValue={query}
+                    filterSelectedOptions
+                    open={pieceOpen}
+                    onOpen={() => setPieceOpen(true)}
+                    onClose={(_event, reason) => {
+                      if (reason === 'blur' || reason === 'escape') setPieceOpen(false);
                     }}
+                    groupBy={(option) => option.group}
+                    getOptionLabel={(option) => typeof option === 'string' ? option : option.label}
+                    isOptionEqualToValue={(option, value) => optionIdentity(option) === optionIdentity(value)}
+                    filterOptions={(options, state) => {
+                      const needle = state.inputValue.trim().toLocaleLowerCase('es');
+                      if (!needle) return options;
+                      return options.filter((option) => [option.label, option.detail, option.id].filter(Boolean)
+                        .join(' ').toLocaleLowerCase('es').includes(needle));
+                    }}
+                    onFocus={() => { pieceSearchOrigin.current = debouncedQuery; setPieceOpen(true); }}
+                    onChange={handlePieceSelection}
+                    onInputChange={handlePieceInputChange}
+                    noOptionsText="No hay identidades en el resumen. Puedes buscar texto libre."
+                    sx={{ flex: 2, minWidth: { lg: 320 } }}
+                    renderOption={(props, option) => (
+                      <Box component="li" {...props} key={option.id} sx={{ display: 'block !important' }}>
+                        <Typography variant="body2" fontWeight={750}>{option.optionLabel || option.label}</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {option.detail || option.id}
+                        </Typography>
+                      </Box>
+                    )}
+                    renderValue={(tagValue, getItemProps) => tagValue.map((option, index) => {
+                      const { key, ...itemProps } = getItemProps({ index });
+                      return (
+                        <Chip
+                          {...itemProps}
+                          key={key || optionIdentity(option)}
+                          size="small"
+                          variant="outlined"
+                          label={option.label}
+                          aria-label={`Selección: ${option.label}. Presiona Retroceso para quitarla.`}
+                        />
+                      );
+                    })}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        label="Buscar pieza o WIP"
+                        placeholder={
+                          activeTab === 'movements' ? 'Código, nombre, ubicación o referencia' : 'Código, nombre o ubicación'
+                        }
+                        // Autocomplete's anchor/ref/endAdornment live in InputProps
+                        // on MUI 7; do not overwrite them through slotProps.input.
+                        InputProps={{
+                          ...params.InputProps,
+                          startAdornment: (
+                            <>
+                              <InputAdornment position="start">
+                                <SearchIcon fontSize="small" />
+                              </InputAdornment>
+                              {params.InputProps?.startAdornment}
+                            </>
+                          ),
+                        }}
+                      />
+                    )}
                   />
                   <FormControl size="small" sx={{ minWidth: { lg: 220 } }}>
                     <InputLabel id="pieces-location-label">Ubicación</InputLabel>
@@ -951,7 +1123,13 @@ function PiecesKardexWorkspace({ can }) {
                     <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); changeFilters({ fecha_desde: today, fecha_hasta: today }); }}>
                       Hoy
                     </Button>
-                    <Button size="small" variant="text" sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }} onClick={() => changeFilters({ fecha_desde: null, fecha_hasta: null })}>
+                    <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); const date = new Date(`${today}T00:00:00Z`); date.setUTCDate(date.getUTCDate() - 1); const value = date.toISOString().slice(0, 10); changeFilters({ fecha_desde: value, fecha_hasta: value }); }}>
+                      Ayer
+                    </Button>
+                    <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); const date = new Date(`${today}T00:00:00Z`); date.setUTCDate(date.getUTCDate() - 2); const value = date.toISOString().slice(0, 10); changeFilters({ fecha_desde: value, fecha_hasta: value }); }}>
+                      Anteayer
+                    </Button>
+                    <Button size="small" variant="outlined" sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }} onClick={() => changeFilters({ fecha_desde: null, fecha_hasta: null })}>
                       Todas las fechas
                     </Button>
                   </Stack>
@@ -959,20 +1137,6 @@ function PiecesKardexWorkspace({ can }) {
                 {activeTab === 'movements' && dateRangeError && (
                   <Alert severity="warning" aria-label="Rango de fechas inválido">
                     {dateRangeError} Corrige Desde/Hasta o selecciona Todas las fechas.
-                  </Alert>
-                )}
-                {activeTab === 'movements' && pieceId && (
-                  <Alert
-                    severity="info"
-                    role="status"
-                    aria-label="Filtro de pieza activo"
-                    action={(
-                      <Button color="inherit" size="small" onClick={() => changeFilters({ pieza_id: null, pieza_label: null })}>
-                        Quitar filtro de pieza
-                      </Button>
-                    )}
-                  >
-                    Movimientos de <strong>{pieceLabel || 'la pieza seleccionada'}</strong>
                   </Alert>
                 )}
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>

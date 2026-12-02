@@ -18,7 +18,7 @@ import { Link as RouterLink } from 'react-router-dom';
 const number = (value) => Number(value || 0);
 const inventoryUnit = (item) =>
   item?.unidad || item?.unidad_inventario || item?.articulo?.unidad_inventario || item?.articulo?.unidad || 'UN';
-const displayDate = (value) => (value ? new Date(value).toLocaleString('es-PE') : '—');
+const displayDate = (value) => (value ? new Date(value).toLocaleString('es-PE', { timeZone: 'America/Lima' }) : '—');
 const displayMovementDate = (value) => (value
   ? new Date(value).toLocaleString('es-PE', { timeZone: 'America/Lima' })
   : '—');
@@ -27,7 +27,11 @@ const COLOR_HEX = /^#[\da-f]{3}(?:[\da-f]{3})?$/i;
 const identity = (value) => (String(value || '').trim() || 'Sin registro');
 const articleName = (item) => item?.articulo_nombre || item?.articulo?.nombre || 'Sin registro';
 const articleCode = (item) => item?.articulo_codigo || item?.articulo?.codigo || '—';
-const isWip = (item) => String(item?.clase || item?.articulo?.clase || '').toUpperCase().includes('WIP');
+const isWip = (item) => {
+  const className = String(item?.clase || item?.articulo?.clase || '').toUpperCase();
+  const id = item?.articulo_scm_id ?? item?.articulo_id ?? item?.articulo?.id;
+  return className.includes('WIP') || String(id || '').toUpperCase().startsWith('WIP:');
+};
 const pieceOrWipName = (item) => item?.pieza_nombre || (isWip(item) ? articleName(item) : 'Sin registro');
 const validDate = (value) => {
   if (!value) return false;
@@ -41,17 +45,25 @@ function LastMovementCell({ item }) {
   }
 
   const label = displayMovementDate(timestamp);
+  const articleId = item?.articulo_scm_id ?? item?.articulo_id ?? item?.articulo?.id;
+  const articleFilterId = articleId !== null && articleId !== undefined && articleId !== ''
+    ? (String(articleId).includes(':') ? String(articleId).toUpperCase() : `${isWip(item) ? 'WIP' : 'ARTICULO'}:${articleId}`)
+    : null;
   const pieceId = item?.pieza_id;
   const wipId = isWip(item) && !pieceId ? item?.articulo_scm_id : null;
   const pieceKey = !pieceId && !wipId ? item?.pieza_clave : null;
-  const filterId = pieceId || (wipId ? `WIP:${wipId}` : pieceKey);
+  const filterId = articleFilterId || (pieceId ? (String(pieceId).includes(':') ? String(pieceId).toUpperCase() : `PIEZA:${pieceId}`) : null) || (wipId ? `WIP:${wipId}` : pieceKey);
   if (!filterId) return <Typography variant="body2">{label}</Typography>;
 
   const pieceName = pieceOrWipName(item);
   const isArticleFallback = String(pieceKey || '').toUpperCase().startsWith('ARTICULO:');
-  const filterLabel = `${isArticleFallback ? 'Artículo' : isWip(item) ? 'WIP' : 'Pieza'}: ${isArticleFallback ? articleName(item) : pieceName}`;
+  const filterLabel = articleFilterId
+    ? `${isWip(item) ? 'WIP' : 'Artículo'}: ${articleName(item)}`
+    : `${isArticleFallback ? 'Artículo' : isWip(item) ? 'WIP' : 'Pieza'}: ${isArticleFallback ? articleName(item) : pieceName}`;
   const params = new URLSearchParams({ tab: 'movements', pieza_label: filterLabel });
-  params.set('pieza_id', String(filterId));
+  // Keep old numeric piece links valid; the selector canonicalizes them to
+  // PIEZA:<id> when resolving/deduplicating the active chip.
+  params.set('pieza_id', String(articleFilterId ? filterId : pieceId || filterId));
   return (
     <MuiLink
       component={RouterLink}

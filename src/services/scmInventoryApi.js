@@ -27,9 +27,12 @@ export const listarMovimientosInventarioScm = (params = {}) => data(
 export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
   const request = { ...config(), responseType: 'blob', ...(options.signal ? { signal: options.signal } : {}) };
   if (piezaId !== null && piezaId !== undefined && piezaId !== '') {
-    request.params = { pieza_id: piezaId };
+    request.params = { pieza_id: Array.isArray(piezaId) ? piezaId.filter(Boolean).join(',') : piezaId };
   }
-  if (options.params) request.params = { ...(request.params || {}), ...options.params };
+  if (options.params) {
+    request.params = { ...(request.params || {}), ...options.params };
+    if (Array.isArray(request.params.pieza_id)) request.params.pieza_id = request.params.pieza_id.filter(Boolean).join(',');
+  }
   const response = await api.get('/scm/v1/inventario/kardex-piezas/exportar', request);
   const disposition = response.headers?.['content-disposition'] || '';
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];

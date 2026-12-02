@@ -296,6 +296,56 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(searchedCalls).toHaveLength(1);
   });
 
+  it('permite seleccionar varias identidades exactas desde el resumen y las combina con OR', async () => {
+    warehouseApi.obtenerResumenInventarioScm.mockResolvedValue({
+      articulos: [
+        { id: 4, codigo: 'FLORERO-MELON', nombre: 'FLORERO ROMANO MELON PASTEL' },
+        { id: 'WIP:3', codigo: 'WIP-3', nombre: 'Cuerpo WIP' },
+      ],
+      piezas: [{ id: 9, codigo: 'PZ-FLORERO', nombre: 'Florero romano' }],
+      piezas_kg: [],
+    });
+    renderView();
+
+    const search = await screen.findByLabelText('Buscar pieza o WIP');
+    await userEvent.click(search);
+    await userEvent.type(search, 'FLORERO');
+    await waitFor(() => expect(warehouseApi.obtenerResumenInventarioScm).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
+    await userEvent.click(await screen.findByRole('option', { name: /Artículo pieza-color.*FLORERO ROMANO MELON PASTEL/i }));
+    await userEvent.click(search);
+    await userEvent.type(search, 'WIP');
+    await userEvent.click(await screen.findByRole('option', { name: /Artículo WIP.*Cuerpo WIP/i }));
+
+    await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pieza_id: 'ARTICULO:4,WIP:3' }),
+    ));
+    expect(screen.getByRole('button', { name: /Selección: FLORERO ROMANO MELON PASTEL/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: /Selección: Cuerpo WIP/i })).toBeVisible();
+    expect(screen.queryByRole('alert', { name: /Filtro de pieza activo/i })).not.toBeInTheDocument();
+  });
+
+  it('envía el CSV de selecciones exactas a Excel y ofrece días civiles Lima outlined', async () => {
+    warehouseApi.obtenerResumenInventarioScm.mockResolvedValue({
+      articulos: [{ id: 4, codigo: 'FLORERO-MELON', nombre: 'FLORERO ROMANO MELON PASTEL', clase: 'PIEZA_COLOR' }],
+      piezas_kg: [],
+    });
+    inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'movimientos.xlsx' });
+    renderView('/almacen/kardex-piezas?tab=movements');
+    const search = await screen.findByLabelText('Buscar pieza o WIP');
+    await userEvent.click(search);
+    await userEvent.type(search, 'FLORERO');
+    await userEvent.click(await screen.findByRole('option', { name: /Artículo pieza-color.*FLORERO ROMANO MELON PASTEL/i }));
+    await userEvent.click(screen.getByRole('button', { name: /Descargar movimientos en Excel/i }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith('ARTICULO:4', expect.objectContaining({
+      params: expect.objectContaining({ pieza_id: 'ARTICULO:4' }),
+    })));
+    expect(screen.getByRole('button', { name: 'Hoy' })).toHaveAttribute('class', expect.stringContaining('MuiButton-outlined'));
+    expect(screen.getByRole('button', { name: 'Ayer' })).toHaveAttribute('class', expect.stringContaining('MuiButton-outlined'));
+    expect(screen.getByRole('button', { name: 'Anteayer' })).toHaveAttribute('class', expect.stringContaining('MuiButton-outlined'));
+    expect(screen.getByRole('button', { name: 'Todas las fechas' })).toHaveAttribute('class', expect.stringContaining('MuiButton-outlined'));
+  });
+
   it('expone fallo recuperable y vuelve a cargar con Reintentar', async () => {
     inventoryApi.explorarSaldosInventarioScm
       .mockRejectedValueOnce(new Error('offline'))
@@ -440,15 +490,16 @@ describe('Kardex especializado de piezas y WIP', () => {
     inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'movimientos.xlsx' });
     renderView('/almacen/kardex-piezas?tab=movements&pieza_id=PIEZA%3A2&pieza_label=Pieza%3A+Asa');
 
-    expect(await screen.findByRole('status', { name: /Filtro de pieza activo/i })).toHaveTextContent('Pieza: Asa');
+    expect(await screen.findByRole('button', { name: /Selección: Pieza: Asa/i })).toBeVisible();
     expect(screen.queryByText('PIEZA:2')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Descargar movimientos en Excel' }));
     await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith('PIEZA:2', expect.objectContaining({
       params: expect.objectContaining({ tabla: 'movimientos', pieza_id: 'PIEZA:2' }),
     })));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Quitar filtro de pieza' }));
-    expect(screen.queryByRole('status', { name: /Filtro de pieza activo/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Buscar pieza o WIP'));
+    await userEvent.keyboard('{Backspace}');
+    expect(screen.queryByRole('button', { name: /Selección: Pieza: Asa/i })).not.toBeInTheDocument();
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ pieza_id: expect.anything() }),
     ));
