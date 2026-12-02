@@ -1,5 +1,5 @@
 import { createTheme, ThemeProvider } from '@mui/material';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -64,6 +64,18 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Inventario por habitación' })).toBeVisible();
     expect(inventoryApi.obtenerInventarioPiezasScm).not.toHaveBeenCalled();
+  });
+
+  it('mantiene un shell único con pestañas sobre el contenido dinámico y sin subtítulo redundante', async () => {
+    renderView('/almacen/kardex-piezas?vista=inventario-inicial');
+
+    const shell = await screen.findByTestId('pieces-kardex-shell');
+    const tablist = within(shell).getByRole('tablist');
+    const panel = within(shell).getByRole('tabpanel');
+
+    expect(tablist.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(panel).getByRole('heading', { name: 'Inventario por habitación' })).toBeVisible();
+    expect(screen.queryByText('Consulta saldos, movimientos e inventario físico por habitación de piezas y subensambles en kilos.')).not.toBeInTheDocument();
   });
 
   it('carga el inventario inicial sólo al abrir el permalink, filtra por zona y separa histórico de disponible', async () => {

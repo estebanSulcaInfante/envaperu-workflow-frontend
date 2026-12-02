@@ -695,7 +695,6 @@ function PiecesKardexWorkspace({ can }) {
   const pageHeader = (
     <PageHeader
       title="Inventario de piezas y WIP"
-      description="Consulta saldos, movimientos e inventario físico por habitación de piezas y subensambles en kilos."
       actions={
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
           <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
@@ -771,239 +770,243 @@ function PiecesKardexWorkspace({ can }) {
     </Tabs>
   );
 
-  if (inventoryView) {
-    return (
-      <Stack spacing={2.5}>
-        {pageHeader}
-        {navigationLinks}
-        {exportFeedback}
-        <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
-          {tabs}
-          <Divider />
-        </Paper>
-        <Box role="tabpanel" id="pieces-kardex-panel-initial" aria-labelledby="pieces-kardex-tab-initial">
-        <InitialInventoryView reloadSignal={initialRefreshVersion} exporting={exportState === 'loading'} onExport={(params) => downloadExport('initial', params)} />
-        </Box>
-      </Stack>
-    );
-  }
-
   return (
     <Stack spacing={2.5}>
       {pageHeader}
       {navigationLinks}
-      {exportFeedback}
-      {error && !stale && (
-        <Alert
-          severity="error"
-          action={
-            <Button color="inherit" onClick={refresh}>
-              Reintentar
-            </Button>
-          }
-        >
-          {error}
-        </Alert>
-      )}
-      {stale && (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" onClick={refresh}>
-              Reintentar
-            </Button>
-          }
-        >
-          No se pudo actualizar. Mostrando la última respuesta válida (
-          {lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString('es-PE') : 'hora no informada'}).
-        </Alert>
-      )}
-      <SummaryCards
-        totals={totals}
-        asOf={asOf}
-        loading={summaryBusy}
-        error={summaryError}
-        hasData={Object.keys(summary).length > 0}
-        onRetry={refresh}
-      />
-      <Paper variant="outlined" aria-busy={busy} sx={{ overflow: 'hidden', borderRadius: 3 }}>
+      <Paper
+        data-testid="pieces-kardex-shell"
+        variant="outlined"
+        aria-busy={inventoryView ? undefined : busy}
+        sx={{ overflow: 'hidden', borderRadius: 3, minWidth: 0 }}
+      >
         {tabs}
-        <Box role="tabpanel" id={`pieces-kardex-panel-${selectedTab}`} aria-labelledby={`pieces-kardex-tab-${selectedTab}`}>
-          <Divider />
-          <Stack spacing={1.5} sx={{ p: 2 }}>
-          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ width: '100%' }}>
-          <TextField
-            fullWidth
-            size="small"
-            label="Buscar pieza o WIP"
-            placeholder={
-              activeTab === 'movements' ? 'Código, nombre, ubicación o referencia' : 'Código, nombre o ubicación'
-            }
-            value={query}
-            onChange={handleQueryChange}
-            sx={{ flex: 2, minWidth: { lg: 320 } }}
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
-          <FormControl size="small" sx={{ minWidth: { lg: 220 } }}>
-            <InputLabel id="pieces-location-label">Ubicación</InputLabel>
-            <Select
-              labelId="pieces-location-label"
-              id="pieces-location"
-              label="Ubicación"
-              value={location}
-              onChange={(event) => changeFilters({ ubicacion: event.target.value })}
-            >
-              <MenuItem value="TODAS">Todas las ubicaciones</MenuItem>
-              {locationOptions.map((item) => (
-                <MenuItem key={item.codigo} value={item.codigo}>
-                  {item.codigo}
-                  {item.nombre !== item.codigo ? ` · ${item.nombre}` : ''}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          {activeTab === 'balances' && (
-            <FormControl size="small" sx={{ minWidth: { lg: 190 } }}>
-              <InputLabel id="pieces-availability-label">Disponibilidad</InputLabel>
-              <Select
-                labelId="pieces-availability-label"
-                id="pieces-availability"
-                label="Disponibilidad"
-                value={availability}
-                onChange={(event) => changeFilters({ disponibilidad: event.target.value })}
-              >
-                <MenuItem value="TODOS">Todos los saldos</MenuItem>
-                <MenuItem value="CON_EXISTENCIA">Con existencia</MenuItem>
-                <MenuItem value="LIBRE">Con saldo libre</MenuItem>
-                <MenuItem value="RESERVADO">Con reserva</MenuItem>
-                <MenuItem value="NO_DISPONIBLE">No disponible</MenuItem>
-              </Select>
-            </FormControl>
-          )}
-          <FormControl size="small" sx={{ minWidth: { lg: 190 } }}>
-            <InputLabel id="pieces-sort-label">Ordenar</InputLabel>
-            <Select
-              labelId="pieces-sort-label"
-              id="pieces-sort"
-              label="Ordenar"
-              value={sort}
-              onChange={(event) => changeFilters({ ordenar: event.target.value })}
-            >
-              {(activeTab === 'movements'
-                ? [
-                    { value: 'RECIENTES', label: 'Más recientes' },
-                    { value: 'ANTIGUOS', label: 'Más antiguos' },
-                  ]
-                : BALANCE_SORTS
-              ).map((item) => (
-                <MenuItem key={item.value} value={item.value}>
-                  {item.label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          </Stack>
-          {activeTab === 'movements' && (
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ width: '100%' }}>
-              <TextField
-                size="small"
-                type="date"
-                label="Desde"
-                value={dateFrom}
-                onChange={(event) => changeFilters({ fecha_desde: event.target.value })}
-                error={Boolean(dateRangeError)}
-                slotProps={{ inputLabel: { shrink: true } }}
-                sx={{ minWidth: { sm: 170 } }}
+        <Divider />
+        <Box
+          role="tabpanel"
+          id={`pieces-kardex-panel-${selectedTab}`}
+          aria-labelledby={`pieces-kardex-tab-${selectedTab}`}
+          sx={{ minWidth: 0, overflowX: 'hidden' }}
+        >
+          {inventoryView ? (
+            <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
+              {exportFeedback}
+              <InitialInventoryView
+                reloadSignal={initialRefreshVersion}
+                exporting={exportState === 'loading'}
+                onExport={(params) => downloadExport('initial', params)}
               />
-              <TextField
-                size="small"
-                type="date"
-                label="Hasta"
-                value={dateTo}
-                onChange={(event) => changeFilters({ fecha_hasta: event.target.value })}
-                error={Boolean(dateRangeError)}
-                slotProps={{ inputLabel: { shrink: true } }}
-                sx={{ minWidth: { sm: 170 } }}
+            </Box>
+          ) : (
+            <>
+              <Stack spacing={1.5} sx={{ p: 2 }}>
+                {exportFeedback}
+                {error && !stale && (
+                  <Alert
+                    severity="error"
+                    action={
+                      <Button color="inherit" onClick={refresh}>
+                        Reintentar
+                      </Button>
+                    }
+                  >
+                    {error}
+                  </Alert>
+                )}
+                {stale && (
+                  <Alert
+                    severity="warning"
+                    action={
+                      <Button color="inherit" onClick={refresh}>
+                        Reintentar
+                      </Button>
+                    }
+                  >
+                    No se pudo actualizar. Mostrando la última respuesta válida (
+                    {lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleString('es-PE') : 'hora no informada'}).
+                  </Alert>
+                )}
+                <SummaryCards
+                  totals={totals}
+                  asOf={asOf}
+                  loading={summaryBusy}
+                  error={summaryError}
+                  hasData={Object.keys(summary).length > 0}
+                  onRetry={refresh}
+                />
+                <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ width: '100%' }}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Buscar pieza o WIP"
+                    placeholder={
+                      activeTab === 'movements' ? 'Código, nombre, ubicación o referencia' : 'Código, nombre o ubicación'
+                    }
+                    value={query}
+                    onChange={handleQueryChange}
+                    sx={{ flex: 2, minWidth: { lg: 320 } }}
+                    slotProps={{
+                      input: {
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <SearchIcon fontSize="small" />
+                          </InputAdornment>
+                        ),
+                      },
+                    }}
+                  />
+                  <FormControl size="small" sx={{ minWidth: { lg: 220 } }}>
+                    <InputLabel id="pieces-location-label">Ubicación</InputLabel>
+                    <Select
+                      labelId="pieces-location-label"
+                      id="pieces-location"
+                      label="Ubicación"
+                      value={location}
+                      onChange={(event) => changeFilters({ ubicacion: event.target.value })}
+                    >
+                      <MenuItem value="TODAS">Todas las ubicaciones</MenuItem>
+                      {locationOptions.map((item) => (
+                        <MenuItem key={item.codigo} value={item.codigo}>
+                          {item.codigo}
+                          {item.nombre !== item.codigo ? ` · ${item.nombre}` : ''}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                  {activeTab === 'balances' && (
+                    <FormControl size="small" sx={{ minWidth: { lg: 190 } }}>
+                      <InputLabel id="pieces-availability-label">Disponibilidad</InputLabel>
+                      <Select
+                        labelId="pieces-availability-label"
+                        id="pieces-availability"
+                        label="Disponibilidad"
+                        value={availability}
+                        onChange={(event) => changeFilters({ disponibilidad: event.target.value })}
+                      >
+                        <MenuItem value="TODOS">Todos los saldos</MenuItem>
+                        <MenuItem value="CON_EXISTENCIA">Con existencia</MenuItem>
+                        <MenuItem value="LIBRE">Con saldo libre</MenuItem>
+                        <MenuItem value="RESERVADO">Con reserva</MenuItem>
+                        <MenuItem value="NO_DISPONIBLE">No disponible</MenuItem>
+                      </Select>
+                    </FormControl>
+                  )}
+                  <FormControl size="small" sx={{ minWidth: { lg: 190 } }}>
+                    <InputLabel id="pieces-sort-label">Ordenar</InputLabel>
+                    <Select
+                      labelId="pieces-sort-label"
+                      id="pieces-sort"
+                      label="Ordenar"
+                      value={sort}
+                      onChange={(event) => changeFilters({ ordenar: event.target.value })}
+                    >
+                      {(activeTab === 'movements'
+                        ? [
+                            { value: 'RECIENTES', label: 'Más recientes' },
+                            { value: 'ANTIGUOS', label: 'Más antiguos' },
+                          ]
+                        : BALANCE_SORTS
+                      ).map((item) => (
+                        <MenuItem key={item.value} value={item.value}>
+                          {item.label}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </Stack>
+                {activeTab === 'movements' && (
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ width: '100%' }}>
+                    <TextField
+                      size="small"
+                      type="date"
+                      label="Desde"
+                      value={dateFrom}
+                      onChange={(event) => changeFilters({ fecha_desde: event.target.value })}
+                      error={Boolean(dateRangeError)}
+                      slotProps={{ inputLabel: { shrink: true } }}
+                      sx={{ minWidth: { sm: 170 } }}
+                    />
+                    <TextField
+                      size="small"
+                      type="date"
+                      label="Hasta"
+                      value={dateTo}
+                      onChange={(event) => changeFilters({ fecha_hasta: event.target.value })}
+                      error={Boolean(dateRangeError)}
+                      slotProps={{ inputLabel: { shrink: true } }}
+                      sx={{ minWidth: { sm: 170 } }}
+                    />
+                    <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); changeFilters({ fecha_desde: today, fecha_hasta: today }); }}>
+                      Hoy
+                    </Button>
+                    <Button size="small" variant="text" sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }} onClick={() => changeFilters({ fecha_desde: null, fecha_hasta: null })}>
+                      Todas las fechas
+                    </Button>
+                  </Stack>
+                )}
+                {activeTab === 'movements' && dateRangeError && (
+                  <Alert severity="warning" aria-label="Rango de fechas inválido">
+                    {dateRangeError} Corrige Desde/Hasta o selecciona Todas las fechas.
+                  </Alert>
+                )}
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
+                  <Typography variant="body2" color="text.secondary">
+                    <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visibles
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />}
+                    onClick={() => downloadExport(activeTab)}
+                    disabled={exportState === 'loading' || Boolean(dateRangeError)}
+                    aria-label={exportState === 'loading' ? 'Generando descarga de Excel' : `Descargar ${activeTab === 'movements' ? 'movimientos' : 'saldos'} en Excel`}
+                  >
+                    {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
+                  </Button>
+                </Stack>
+              </Stack>
+              <Divider />
+              {busy ? (
+                <Alert severity="info" role="status" aria-label="Cargando tabla del Kardex">
+                  Cargando resultados…
+                </Alert>
+              ) : activeTab === 'movements' ? (
+                <MovementGrid items={rows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" showPieceMetadata />
+              ) : (
+                <BalanceGrid
+                  items={rows}
+                  busy={Boolean(error)}
+                  compact
+                  ariaLabel="Saldo registrado"
+                  balanceLabel="Saldo registrado"
+                  showPieceMetadata
+                  emptyMessage={
+                    debouncedQuery || location !== 'TODAS' || availability !== 'TODOS'
+                      ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
+                      : 'No hay saldos de piezas y WIP en el alcance activo.'
+                  }
+                />
+              )}
+              <Divider />
+              <TablePagination
+                component="div"
+                disabled={Boolean(dateRangeError)}
+                count={pageMeta.total}
+                page={page}
+                onPageChange={(_event, nextPage) => {
+                  if (busy || error || (nextPage > page && !pageMeta.has_more)) return;
+                  const cursors = pagination.criteria === criteria ? [...pagination.cursors] : [null];
+                  if (nextPage > page) cursors[nextPage] = pageMeta.next_cursor;
+                  setPagination({ criteria, page: nextPage, cursors });
+                }}
+                rowsPerPage={rowsPerPage}
+                onRowsPerPageChange={(event) => changeFilters({ limite: Number(event.target.value) })}
+                rowsPerPageOptions={[25, 50, 100]}
+                labelRowsPerPage="Filas por página"
+                labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
               />
-              <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); changeFilters({ fecha_desde: today, fecha_hasta: today }); }}>
-                Hoy
-              </Button>
-              <Button size="small" variant="text" sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }} onClick={() => changeFilters({ fecha_desde: null, fecha_hasta: null })}>
-                Todas las fechas
-              </Button>
-            </Stack>
+            </>
           )}
-          </Stack>
-          {activeTab === 'movements' && dateRangeError && (
-            <Alert severity="warning" aria-label="Rango de fechas inválido" sx={{ mx: 2, mb: 1.5 }}>
-              {dateRangeError} Corrige Desde/Hasta o selecciona Todas las fechas.
-            </Alert>
-          )}
-          <Box sx={{ px: 2, pb: 1 }}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
-            <Typography variant="body2" color="text.secondary">
-              <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visibles
-            </Typography>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />}
-              onClick={() => downloadExport(activeTab)}
-              disabled={exportState === 'loading' || Boolean(dateRangeError)}
-              aria-label={exportState === 'loading' ? 'Generando descarga de Excel' : `Descargar ${activeTab === 'movements' ? 'movimientos' : 'saldos'} en Excel`}
-            >
-              {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
-            </Button>
-          </Stack>
-          </Box>
-          <Divider />
-          {busy ? (
-          <Alert severity="info" role="status" aria-label="Cargando tabla del Kardex">
-            Cargando resultados…
-          </Alert>
-        ) : activeTab === 'movements' ? (
-          <MovementGrid items={rows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" showPieceMetadata />
-        ) : (
-          <BalanceGrid
-            items={rows}
-            busy={Boolean(error)}
-            compact
-            ariaLabel="Saldo registrado"
-            balanceLabel="Saldo registrado"
-            showPieceMetadata
-            emptyMessage={
-              debouncedQuery || location !== 'TODAS' || availability !== 'TODOS'
-                ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
-                : 'No hay saldos de piezas y WIP en el alcance activo.'
-            }
-          />
-          )}
-          <Divider />
-          <TablePagination
-          component="div"
-          disabled={Boolean(dateRangeError)}
-          count={pageMeta.total}
-          page={page}
-          onPageChange={(_event, nextPage) => {
-            if (busy || error || (nextPage > page && !pageMeta.has_more)) return;
-            const cursors = pagination.criteria === criteria ? [...pagination.cursors] : [null];
-            if (nextPage > page) cursors[nextPage] = pageMeta.next_cursor;
-            setPagination({ criteria, page: nextPage, cursors });
-          }}
-          rowsPerPage={rowsPerPage}
-          onRowsPerPageChange={(event) => changeFilters({ limite: Number(event.target.value) })}
-          rowsPerPageOptions={[25, 50, 100]}
-          labelRowsPerPage="Filas por página"
-          labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
-          />
         </Box>
       </Paper>
     </Stack>
