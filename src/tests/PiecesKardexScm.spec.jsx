@@ -312,10 +312,14 @@ describe('Kardex especializado de piezas y WIP', () => {
     await userEvent.type(search, 'FLORERO');
     await waitFor(() => expect(warehouseApi.obtenerResumenInventarioScm).toHaveBeenCalled());
     await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
-    await userEvent.click(await screen.findByRole('option', { name: /Artículo pieza-color.*FLORERO ROMANO MELON PASTEL/i }));
+    const options = within(screen.getByRole('listbox'));
+    expect(options.getByText('Pieza', { exact: true })).toBeVisible();
+    expect(options.getByText('Pieza-color', { exact: true })).toBeVisible();
+    expect(options.getByRole('option', { name: 'Florero romano Todos los colores' })).toBeVisible();
+    await userEvent.click(options.getByRole('option', { name: 'FLORERO ROMANO MELON PASTEL FLORERO-MELON' }));
     await userEvent.click(search);
     await userEvent.type(search, 'WIP');
-    await userEvent.click(await screen.findByRole('option', { name: /Artículo WIP.*Cuerpo WIP/i }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Cuerpo WIP WIP-3' }));
 
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenLastCalledWith(
       expect.objectContaining({ pieza_id: 'ARTICULO:4,WIP:3' }),
@@ -335,7 +339,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     const search = await screen.findByLabelText('Buscar pieza o WIP');
     await userEvent.click(search);
     await userEvent.type(search, 'FLORERO');
-    await userEvent.click(await screen.findByRole('option', { name: /Artículo pieza-color.*FLORERO ROMANO MELON PASTEL/i }));
+    await userEvent.click(await screen.findByRole('option', { name: 'FLORERO ROMANO MELON PASTEL FLORERO-MELON' }));
     await userEvent.click(screen.getByRole('button', { name: /Descargar movimientos en Excel/i }));
     await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith('ARTICULO:4', expect.objectContaining({
       params: expect.objectContaining({ pieza_id: 'ARTICULO:4' }),

@@ -120,9 +120,9 @@ const canonicalDisplayId = (value) => {
 
 const optionIdentity = (option) => String(option?.id || '').trim();
 
-const articleClassLabel = (article) => {
+const isWipArticle = (article) => {
   const raw = String(article?.clase || article?.class_name || article?.tipo || article?.id || '').toUpperCase();
-  return raw.includes('WIP') ? 'Artículo WIP' : 'Artículo pieza-color';
+  return raw.includes('WIP');
 };
 
 const articleOptionId = (article) => {
@@ -130,7 +130,7 @@ const articleOptionId = (article) => {
   if (rawId === null || rawId === undefined || rawId === '') return '';
   const value = String(rawId);
   if (value.includes(':')) return value.toUpperCase();
-  return `${articleClassLabel(article) === 'Artículo WIP' ? 'WIP' : 'ARTICULO'}:${value}`;
+  return `${isWipArticle(article) ? 'WIP' : 'ARTICULO'}:${value}`;
 };
 
 const masterOptionId = (piece) => {
@@ -145,15 +145,13 @@ const selectorOptions = (summary) => {
     .map((article) => {
       const id = articleOptionId(article);
       if (!id) return null;
-      const kind = articleClassLabel(article);
       const label = article?.nombre || article?.articulo_nombre || article?.codigo || id;
       return {
         id,
         label,
         shortLabel: label,
-        group: kind,
-        detail: [article?.codigo, article?.nombre].filter(Boolean).join(' · '),
-        optionLabel: `${kind} · ${label}`,
+        group: isWipArticle(article) ? 'WIP' : 'Pieza-color',
+        detail: article?.codigo,
         optionType: 'article',
       };
     })
@@ -167,9 +165,8 @@ const selectorOptions = (summary) => {
         id,
         label,
         shortLabel: label,
-        group: 'Piezas maestras',
+        group: 'Pieza',
         detail: 'Todos los colores',
-        optionLabel: `Pieza maestra · ${label}`,
         optionType: 'master',
       };
     })
@@ -178,7 +175,8 @@ const selectorOptions = (summary) => {
   [...articles, ...masters].forEach((option) => {
     if (!unique.has(option.id)) unique.set(option.id, option);
   });
-  return [...unique.values()].sort((left, right) => left.label.localeCompare(right.label, 'es'));
+  return [...unique.values()].sort((left, right) =>
+    left.group.localeCompare(right.group, 'es') || left.label.localeCompare(right.label, 'es'));
 };
 
 const selectedFromUrl = (pieceIds, pieceLabel, options) => {
@@ -997,7 +995,7 @@ function PiecesKardexWorkspace({ can }) {
                     sx={{ flex: 2, minWidth: { lg: 320 } }}
                     renderOption={(props, option) => (
                       <Box component="li" {...props} key={option.id} sx={{ display: 'block !important' }}>
-                        <Typography variant="body2" fontWeight={750}>{option.optionLabel || option.label}</Typography>
+                        <Typography variant="body2" fontWeight={750}>{option.label}</Typography>
                         <Typography variant="caption" color="text.secondary">
                           {option.detail || option.id}
                         </Typography>
