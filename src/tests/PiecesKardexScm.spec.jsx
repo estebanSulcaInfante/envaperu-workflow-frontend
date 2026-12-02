@@ -349,7 +349,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByText(/Rojo no es color/)).toBeVisible();
   });
 
-  it('muestra el último movimiento real y enlaza al saldo exacto sin fabricar fechas', async () => {
+  it('muestra el último movimiento del saldo y enlaza a los movimientos de la pieza', async () => {
     inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage([
       {
         id: 'saldo-pieza-color-1',
@@ -408,7 +408,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     );
   });
 
-  it('al abrir el último movimiento limpia filtros previos, conserva historial y consulta saldo_id', async () => {
+  it('al abrir movimientos por pieza limpia los filtros previos y conserva la navegación atrás', async () => {
     inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage([{
       id: 'saldo-exacto',
       pieza_id: 'PIEZA:44',
@@ -450,7 +450,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Quitar filtro de pieza' }));
     expect(screen.queryByRole('status', { name: /Filtro de pieza activo/i })).not.toBeInTheDocument();
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenLastCalledWith(
-      expect.not.objectContaining({ saldo_id: expect.anything() }),
+      expect.not.objectContaining({ pieza_id: expect.anything() }),
     ));
   });
 
