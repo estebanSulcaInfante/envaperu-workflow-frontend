@@ -78,6 +78,24 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.queryByText('Consulta saldos, movimientos e inventario físico por habitación de piezas y subensambles en kilos.')).not.toBeInTheDocument();
   });
 
+  it('mantiene rótulos estables y la misma referencia de pestañas al cambiar de vista', async () => {
+    renderView();
+
+    const tablist = await screen.findByRole('tablist');
+    expect(screen.getByRole('tab', { name: 'Saldos' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Movimientos de Kardex' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Inventario por habitación' })).toBeVisible();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Movimientos de Kardex' }));
+    expect(screen.getByRole('tablist')).toBe(tablist);
+    expect(screen.getByRole('tab', { name: 'Saldos' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Movimientos de Kardex' })).toBeVisible();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Inventario por habitación' }));
+    expect(screen.getByRole('tablist')).toBe(tablist);
+    expect(screen.getByRole('tab', { name: 'Inventario por habitación' })).toBeVisible();
+  });
+
   it('carga el inventario inicial sólo al abrir el permalink, filtra por zona y separa histórico de disponible', async () => {
     inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({
       items: [

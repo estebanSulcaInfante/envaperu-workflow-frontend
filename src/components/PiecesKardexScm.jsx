@@ -753,13 +753,13 @@ function PiecesKardexWorkspace({ can }) {
         id="pieces-kardex-tab-balances"
         aria-controls="pieces-kardex-panel-balances"
         value="balances"
-        label={`Saldos${selectedTab === 'balances' ? ` · ${pageMeta.total}` : ''}`}
+        label="Saldos"
       />
       <Tab
         id="pieces-kardex-tab-movements"
         aria-controls="pieces-kardex-panel-movements"
         value="movements"
-        label={`Movimientos de Kardex${selectedTab === 'movements' ? ` · ${pageMeta.total}` : ''}`}
+        label="Movimientos de Kardex"
       />
       <Tab
         id="pieces-kardex-tab-initial"
