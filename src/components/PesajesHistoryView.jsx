@@ -23,6 +23,7 @@ import ClearIcon from '@mui/icons-material/Clear';
 import { useEffect, useRef, useState } from 'react';
 import { listarPesajesInventarioScm } from '../services/scmInventoryApi';
 import { mensajeErrorScm } from '../services/scmEngineeringApi';
+import DateRangeFilters from './DateRangeFilters';
 
 const OPERATION_LABELS = {
   CONTROL_INVENTARIO: 'Control de inventario',
@@ -73,7 +74,18 @@ const columns = [
   ['Zona', (item) => text(item.zona, 'Sin zona registrada')],
 ];
 
-export default function PesajesHistoryView({ manga = '', onMangaChange, reloadSignal = 0, canReadProduction }) {
+export default function PesajesHistoryView({
+  manga = '',
+  onMangaChange,
+  reloadSignal = 0,
+  canReadProduction,
+  dateFrom = '',
+  dateTo = '',
+  dateRangeError = '',
+  onDateChange,
+  dateFromKey = 'fecha_desde',
+  dateToKey = 'fecha_hasta',
+}) {
   const isNarrow = useMediaQuery('(max-width:899px)');
   const [draftManga, setDraftManga] = useState(manga);
   const [page, setPage] = useState(0);
@@ -82,17 +94,32 @@ export default function PesajesHistoryView({ manga = '', onMangaChange, reloadSi
   const [result, setResult] = useState({ key: '', status: 'loading', items: [], total: 0, error: '' });
   const controllerRef = useRef(null);
   const committedMangaRef = useRef(manga);
+  const committedDateRangeRef = useRef(`${dateFrom}|${dateTo}`);
+  const skipStalePageRequestRef = useRef(false);
 
   // Synchronize only when navigation changes the committed URL value. The
   // debounced commit keeps this equal while typing, so focus is preserved.
   useEffect(() => {
     if (manga !== committedMangaRef.current) {
       committedMangaRef.current = manga;
+      if (page !== 0) skipStalePageRequestRef.current = true;
       // Navigation can replace the committed value while this component stays mounted.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setDraftManga(manga);
+      setPage(0);
     }
-  }, [manga]);
+  }, [manga, page]);
+
+  useEffect(() => {
+    const next = `${dateFrom}|${dateTo}`;
+    if (next !== committedDateRangeRef.current) {
+      committedDateRangeRef.current = next;
+      if (page !== 0) skipStalePageRequestRef.current = true;
+      // A changed filter always starts from the first result page.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPage(0);
+    }
+  }, [dateFrom, dateTo, page]);
 
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {
@@ -103,13 +130,17 @@ export default function PesajesHistoryView({ manga = '', onMangaChange, reloadSi
   }, [draftManga, manga, onMangaChange]);
 
   useEffect(() => {
-    const requestKey = JSON.stringify([manga, page, limit, reloadSignal, retryVersion]);
+    const requestKey = JSON.stringify([manga, dateFrom, dateTo, page, limit, reloadSignal, retryVersion]);
     controllerRef.current?.abort();
-    if (draftManga.trim() !== manga.trim()) return undefined;
+    if (skipStalePageRequestRef.current && page !== 0) return undefined;
+    skipStalePageRequestRef.current = false;
+    if (draftManga.trim() !== manga.trim() || dateRangeError) return undefined;
     const controller = new AbortController();
     controllerRef.current = controller;
     listarPesajesInventarioScm({
       ...(manga.trim() ? { manga: manga.trim() } : {}),
+      ...(dateFrom ? { fecha_desde: dateFrom } : {}),
+      ...(dateTo ? { fecha_hasta: dateTo } : {}),
       pagina: page + 1,
       limite: limit,
     }, { signal: controller.signal })
@@ -128,13 +159,13 @@ export default function PesajesHistoryView({ manga = '', onMangaChange, reloadSi
         setResult({ key: requestKey, status: 'error', items: [], total: 0, error: mensajeErrorScm(cause, 'No se pudo cargar el historial de pesajes.') });
       });
     return () => controller.abort();
-  }, [draftManga, limit, manga, page, reloadSignal, retryVersion]);
+  }, [dateFrom, dateRangeError, dateTo, draftManga, limit, manga, page, reloadSignal, retryVersion]);
 
   const retry = () => setRetryVersion((value) => value + 1);
-  const requestKey = JSON.stringify([manga, page, limit, reloadSignal, retryVersion]);
-  const loading = draftManga.trim() !== manga.trim() || result.key !== requestKey || result.status === 'loading';
-  const error = !loading && result.status === 'error';
-  const ready = !loading && result.status === 'ready';
+  const requestKey = JSON.stringify([manga, dateFrom, dateTo, page, limit, reloadSignal, retryVersion]);
+  const loading = !dateRangeError && (draftManga.trim() !== manga.trim() || result.key !== requestKey || result.status === 'loading');
+  const error = !dateRangeError && !loading && result.status === 'error';
+  const ready = !dateRangeError && !loading && result.status === 'ready';
 
   return (
     <Stack spacing={2.5} sx={{ p: { xs: 1.5, sm: 2 } }}>
@@ -164,6 +195,16 @@ export default function PesajesHistoryView({ manga = '', onMangaChange, reloadSi
             ) : null,
           }}
         />
+        <Box sx={{ mt: 1.5 }}>
+          <DateRangeFilters
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            dateRangeError={dateRangeError}
+            fromKey={dateFromKey}
+            toKey={dateToKey}
+            onChange={(updates) => { setPage(0); onDateChange?.(updates); }}
+          />
+        </Box>
       </Paper>
       {loading && <Alert severity="info" role="status" aria-label="Cargando historial de pesajes"><CircularProgress size={18} sx={{ mr: 1, verticalAlign: 'middle' }} /> Cargando historial de pesajes…</Alert>}
       {error && <Alert severity="error" action={<Button color="inherit" onClick={retry}>Reintentar</Button>}>{result.error}</Alert>}

@@ -72,6 +72,15 @@ describe('explorador paginado del Kardex', () => {
     });
   });
 
+  it('envía el rango Lima inclusivo junto con manga para el historial', async () => {
+    await listarPesajesInventarioScm({ manga: 'M-001', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' });
+
+    expect(getMock).toHaveBeenCalledWith('/scm/v1/inventario/kardex-piezas/pesajes', {
+      headers: { 'X-Actor-Id': '8' },
+      params: { pagina: 1, limite: 25, manga: 'M-001', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' },
+    });
+  });
+
   it('descarga el Excel binario autenticado sin filtro por defecto o con pieza_id explícito', async () => {
     getMock.mockResolvedValue({
       data: new Blob(['xlsx']),

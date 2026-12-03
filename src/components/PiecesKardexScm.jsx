@@ -34,6 +34,7 @@ import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import PageHeader from './ui/PageHeader';
 import { BalanceGrid, MovementGrid } from './inventoryKardexTables';
 import PesajesHistoryView from './PesajesHistoryView';
+import DateRangeFilters from './DateRangeFilters';
 import { useScmActor } from '../context/ScmActorContext';
 import {
   explorarSaldosInventarioScm,
@@ -66,14 +67,6 @@ const DEFAULT_FILTERS = {
 const AVAILABILITY_FILTERS = ['TODOS', 'CON_EXISTENCIA', 'LIBRE', 'RESERVADO', 'NO_DISPONIBLE'];
 const PENDING_ZONE = '__PENDIENTE__';
 
-const todayInLima = () => {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-};
-
 const isIsoDate = (value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -105,6 +98,8 @@ const readUrlFilters = (params) => {
     pieceLabel: params.get('pieza_label') || '',
     dateFrom: params.get('fecha_desde') || '',
     dateTo: params.get('fecha_hasta') || '',
+    pesajesDateFrom: params.get('pesajes_fecha_desde') || '',
+    pesajesDateTo: params.get('pesajes_fecha_hasta') || '',
     sort: allowedSorts.includes(requestedSort) ? requestedSort : tab === 'movements' ? 'RECIENTES' : 'CODIGO',
     limit: [25, 50, 100].includes(Number(params.get('limite')))
       ? Number(params.get('limite'))
@@ -599,6 +594,8 @@ function PiecesKardexWorkspace({ can }) {
     pieceLabel,
     dateFrom,
     dateTo,
+    pesajesDateFrom,
+    pesajesDateTo,
     sort,
     limit: rowsPerPage,
     manga,
@@ -621,7 +618,8 @@ function PiecesKardexWorkspace({ can }) {
   const pieceSearchOrigin = useRef(debouncedQuery);
   const query = draft?.urlKey === urlKey ? draft.value : debouncedQuery;
   const queryTimer = useRef(null);
-  const dateRangeError = activeTab === 'movements' ? dateRangeMessage(dateFrom, dateTo) : '';
+  const pesajesDateRangeError = pesajesView ? dateRangeMessage(pesajesDateFrom, pesajesDateTo) : '';
+  const dateRangeError = activeTab === 'movements' ? dateRangeMessage(dateFrom, dateTo) : pesajesDateRangeError;
   const criteria = JSON.stringify([
     activeTab,
     effectiveQuery,
@@ -746,6 +744,7 @@ function PiecesKardexWorkspace({ can }) {
     [setSearchParams],
   );
   const handlePesajesMangaChange = useCallback((value) => updateUrl({ manga: value || null }, true), [updateUrl]);
+  const handlePesajesDateChange = useCallback((updates) => updateUrl(updates, true), [updateUrl]);
 
   useEffect(() => () => globalThis.clearTimeout(queryTimer.current), [urlKey]);
 
@@ -1025,6 +1024,12 @@ function PiecesKardexWorkspace({ can }) {
               manga={manga}
               reloadSignal={pesajesRefreshVersion}
               onMangaChange={handlePesajesMangaChange}
+              dateFrom={pesajesDateFrom}
+              dateTo={pesajesDateTo}
+              dateRangeError={pesajesDateRangeError}
+              onDateChange={handlePesajesDateChange}
+              dateFromKey="pesajes_fecha_desde"
+              dateToKey="pesajes_fecha_hasta"
             />
           ) : inventoryView ? (
             <Box sx={{ p: { xs: 1.5, sm: 2 } }}>
@@ -1234,45 +1239,12 @@ function PiecesKardexWorkspace({ can }) {
                   </FormControl>
                 </Stack>
                 {activeTab === 'movements' && (
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ width: '100%' }}>
-                    <TextField
-                      size="small"
-                      type="date"
-                      label="Desde"
-                      value={dateFrom}
-                      onChange={(event) => changeFilters({ fecha_desde: event.target.value })}
-                      error={Boolean(dateRangeError)}
-                      slotProps={{ inputLabel: { shrink: true } }}
-                      sx={{ minWidth: { sm: 170 } }}
-                    />
-                    <TextField
-                      size="small"
-                      type="date"
-                      label="Hasta"
-                      value={dateTo}
-                      onChange={(event) => changeFilters({ fecha_hasta: event.target.value })}
-                      error={Boolean(dateRangeError)}
-                      slotProps={{ inputLabel: { shrink: true } }}
-                      sx={{ minWidth: { sm: 170 } }}
-                    />
-                    <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); changeFilters({ fecha_desde: today, fecha_hasta: today }); }}>
-                      Hoy
-                    </Button>
-                    <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); const date = new Date(`${today}T00:00:00Z`); date.setUTCDate(date.getUTCDate() - 1); const value = date.toISOString().slice(0, 10); changeFilters({ fecha_desde: value, fecha_hasta: value }); }}>
-                      Ayer
-                    </Button>
-                    <Button size="small" variant="outlined" onClick={() => { const today = todayInLima(); const date = new Date(`${today}T00:00:00Z`); date.setUTCDate(date.getUTCDate() - 2); const value = date.toISOString().slice(0, 10); changeFilters({ fecha_desde: value, fecha_hasta: value }); }}>
-                      Anteayer
-                    </Button>
-                    <Button size="small" variant="outlined" sx={{ whiteSpace: 'nowrap', alignSelf: { xs: 'flex-start', sm: 'center' } }} onClick={() => changeFilters({ fecha_desde: null, fecha_hasta: null })}>
-                      Todas las fechas
-                    </Button>
-                  </Stack>
-                )}
-                {activeTab === 'movements' && dateRangeError && (
-                  <Alert severity="warning" aria-label="Rango de fechas inválido">
-                    {dateRangeError} Corrige Desde/Hasta o selecciona Todas las fechas.
-                  </Alert>
+                  <DateRangeFilters
+                    dateFrom={dateFrom}
+                    dateTo={dateTo}
+                    dateRangeError={dateRangeError}
+                    onChange={changeFilters}
+                  />
                 )}
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
                   <Typography variant="body2" color="text.secondary">

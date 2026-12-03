@@ -181,6 +181,76 @@ describe('Kardex especializado de piezas y WIP', () => {
     );
   });
 
+  it('combina manga y rango de fechas del historial, conserva manga al limpiar fechas y persiste el rango', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-FECHA&pesajes_fecha_desde=2026-11-01&pesajes_fecha_hasta=2026-11-30', { probe: true });
+
+    expect(await screen.findByLabelText('Desde')).toHaveValue('2026-11-01');
+    expect(screen.getByLabelText('Hasta')).toHaveValue('2026-11-30');
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenCalledWith(
+      expect.objectContaining({ manga: 'M-FECHA', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30', pagina: 1 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
+    await userEvent.click(screen.getByRole('button', { name: 'Todas las fechas' }));
+    expect(screen.getByTestId('location-search')).toHaveTextContent('manga=M-FECHA');
+    expect(screen.getByTestId('location-search')).not.toHaveTextContent('pesajes_fecha_desde');
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm.mock.calls.some(([params]) => params.manga === 'M-FECHA' && !params.fecha_desde && !params.fecha_hasta)).toBe(true));
+  });
+
+  it('bloquea la consulta del historial cuando el rango es inválido y muestra corrección', async () => {
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-FECHA&pesajes_fecha_desde=2026-12-01&pesajes_fecha_hasta=2026-11-01');
+    expect(await screen.findByRole('alert', { name: 'Rango de fechas inválido' })).toHaveTextContent('La fecha inicial no puede ser posterior a la fecha final.');
+    expect(inventoryApi.listarPesajesInventarioScm).not.toHaveBeenCalled();
+  });
+
+  it('oculta resultados previos al invertir el rango del historial y no solicita la página anterior', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({
+      items: [{ id: 'pes-1', manga: 'M-FECHA', fecha: '2026-11-30T15:00:00Z', neto_kg: '1.000' }],
+      total: 1,
+    });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-FECHA&pesajes_fecha_desde=2026-11-01&pesajes_fecha_hasta=2026-11-30');
+    expect(await screen.findByText('1 pesaje')).toBeVisible();
+    const callsBeforeInvalid = inventoryApi.listarPesajesInventarioScm.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-01' } });
+    expect(await screen.findByRole('alert', { name: 'Rango de fechas inválido' })).toBeVisible();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenCalledTimes(callsBeforeInvalid);
+  });
+
+  it('mantiene separados y persistentes los rangos de Movimientos y del Historial al alternar pestañas', async () => {
+    renderView('/almacen/kardex-piezas?tab=movements&fecha_desde=2026-11-01&fecha_hasta=2026-11-02', { probe: true });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Historial de pesajes' }));
+    expect(screen.getByTestId('location-search')).toHaveTextContent('fecha_desde=2026-11-01');
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-01' } });
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-12-03' } });
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent('pesajes_fecha_desde=2026-12-01'));
+    await userEvent.click(screen.getByRole('tab', { name: 'Movimientos de Kardex' }));
+    expect(screen.getByLabelText('Desde')).toHaveValue('2026-11-01');
+    await userEvent.click(screen.getByRole('tab', { name: 'Historial de pesajes' }));
+    expect(screen.getByLabelText('Desde')).toHaveValue('2026-12-01');
+  });
+
+  it('reinicia a la página 1 al cambiar el rango desde una página posterior', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({
+      items: [{ id: 'pes-1', manga: 'M-PAG', fecha: '2026-11-30T15:00:00Z' }],
+      total: 26,
+    });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-PAG&pesajes_fecha_desde=2026-11-01&pesajes_fecha_hasta=2026-11-30');
+    const nextPage = await screen.findByRole('button', { name: 'Go to next page' });
+    await userEvent.click(nextPage);
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pagina: 2 }),
+      expect.anything(),
+    ));
+    const callsBeforeRange = inventoryApi.listarPesajesInventarioScm.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-12-01' } });
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pagina: 1, fecha_hasta: '2026-12-01' }),
+      expect.anything(),
+    ));
+    expect(inventoryApi.listarPesajesInventarioScm.mock.calls.slice(callsBeforeRange).every(([params]) => params.pagina === 1)).toBe(true);
+  });
+
   it('mantiene rótulos estables y la misma referencia de pestañas al cambiar de vista', async () => {
     renderView();
 
