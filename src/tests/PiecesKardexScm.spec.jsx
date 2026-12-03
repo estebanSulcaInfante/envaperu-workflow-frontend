@@ -223,6 +223,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByRole('link', { name: 'Revisión de faltantes' })).toHaveAttribute('href', '/almacen/revision-faltantes');
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ kardex: 'PIEZAS_WIP', unidad: 'KG', limite: 25 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     expect(warehouseApi.obtenerResumenInventarioScm).toHaveBeenCalledWith({ kardex: 'PIEZAS_WIP', unidad: 'KG' });
     const query = inventoryApi.explorarSaldosInventarioScm.mock.calls.at(-1)[0];
@@ -301,6 +302,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect((await screen.findAllByText(/WIP-01/)).length).toBeGreaterThan(0);
     expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ unidad: 'KG', kardex: 'PIEZAS_WIP' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(screen.queryByRole('button', { name: /Registrar|Ajustar|Apertura/i })).not.toBeInTheDocument();
   });
@@ -320,6 +322,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(await screen.findByRole('tab', { name: /Movimientos/i })).toHaveAttribute('aria-selected', 'true');
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ unidad: 'KG', kardex: 'PIEZAS_WIP', ordenar: 'RECIENTES' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledTimes(1);
   });
@@ -333,12 +336,14 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByRole('combobox', { name: 'Disponibilidad' })).toHaveTextContent('Con saldo libre');
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ q: 'asa', ubicacion: 'PZ-A1', disponibilidad: 'LIBRE', ordenar: 'LIBRE_DESC', limite: 50 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     await userEvent.click(screen.getByRole('tab', { name: /Movimientos/i }));
     expect(screen.getByLabelText('Buscar pieza o WIP')).toHaveValue('asa');
     expect(screen.getByLabelText('Buscar pieza o WIP')).toHaveAttribute('placeholder', 'Código, nombre, ubicación o referencia');
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ q: 'asa', ubicacion: 'PZ-A1', ordenar: 'RECIENTES', limite: 50 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledTimes(1);
   });
@@ -349,9 +354,55 @@ describe('Kardex especializado de piezas y WIP', () => {
     await userEvent.type(search, 'asa');
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ q: 'asa' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     const searchedCalls = inventoryApi.explorarSaldosInventarioScm.mock.calls.filter(([params]) => params.q);
     expect(searchedCalls).toHaveLength(1);
+  });
+
+  it('debouncea 300 ms, aborta la lista obsoleta y conserva la consulta nueva', async () => {
+    let resolveFirst;
+    let rejectFirst;
+    let resolveSecond;
+    const first = new Promise((resolve, reject) => { resolveFirst = resolve; rejectFirst = reject; });
+    const second = new Promise((resolve) => { resolveSecond = resolve; });
+    inventoryApi.explorarSaldosInventarioScm
+      .mockReset()
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(second);
+
+    renderView();
+    const search = await screen.findByLabelText('Buscar pieza o WIP');
+    await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledTimes(1));
+    fireEvent.change(search, { target: { value: 'florero ' } });
+    expect(search).toHaveValue('florero ');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledTimes(1);
+    expect(search).toBeVisible();
+
+    await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledTimes(2), { timeout: 1000 });
+    const firstOptions = inventoryApi.explorarSaldosInventarioScm.mock.calls[0][1];
+    const secondOptions = inventoryApi.explorarSaldosInventarioScm.mock.calls[1][1];
+    expect(firstOptions.signal).toBeInstanceOf(AbortSignal);
+    expect(firstOptions.signal.aborted).toBe(true);
+    expect(secondOptions.signal.aborted).toBe(false);
+
+    resolveSecond(balancePage([{ id: 'fresh', articulo: { codigo: 'PZ-FRESH', nombre: 'Resultado nuevo' }, cantidad_fisica: '1', unidad: 'KG' }]));
+    expect(await screen.findByText(/PZ-FRESH/)).toBeVisible();
+    rejectFirst(new Error('respuesta obsoleta'));
+    await Promise.resolve();
+    expect(screen.queryByText(/No se pudo cargar el Inventario/i)).not.toBeInTheDocument();
+    resolveFirst?.();
+  });
+
+  it('bloquea Actualizar y Excel mientras el texto libre aún está en debounce', async () => {
+    renderView('/almacen/kardex-piezas?tab=movements');
+    const search = await screen.findByLabelText('Buscar pieza o WIP');
+    fireEvent.change(search, { target: { value: 'florero' } });
+    expect(screen.getByRole('button', { name: 'Actualizar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Descargar movimientos en Excel' })).toBeDisabled();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Actualizar' })).not.toBeDisabled());
   });
 
   it('permite seleccionar varias identidades exactas desde el resumen y las combina con OR', async () => {
@@ -381,6 +432,7 @@ describe('Kardex especializado de piezas y WIP', () => {
 
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenLastCalledWith(
       expect.objectContaining({ pieza_id: 'ARTICULO:4,WIP:3' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     expect(screen.getByRole('button', { name: /Selección: FLORERO ROMANO MELON PASTEL/i })).toBeVisible();
     expect(screen.getByRole('button', { name: /Selección: Cuerpo WIP/i })).toBeVisible();
@@ -541,9 +593,11 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByLabelText('Hasta')).toHaveValue('');
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ pieza_id: 'PIEZA:44', limite: 25, ordenar: 'RECIENTES' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenCalledWith(
       expect.not.objectContaining({ q: expect.anything(), ubicacion: expect.anything(), fecha_desde: expect.anything(), fecha_hasta: expect.anything(), cursor: expect.anything(), saldo_id: expect.anything() }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
@@ -564,6 +618,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.queryByRole('button', { name: /Selección: Pieza: Asa/i })).not.toBeInTheDocument();
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ pieza_id: expect.anything() }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
   });
 
@@ -612,6 +667,7 @@ describe('Kardex especializado de piezas y WIP', () => {
 
     await waitFor(() => expect(inventoryApi.listarMovimientosInventarioScm).toHaveBeenLastCalledWith(
       expect.objectContaining({ fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     expect(screen.getByTestId('location-search')).toHaveTextContent('fecha_desde=2026-11-01');
     expect(screen.getByTestId('location-search')).toHaveTextContent('fecha_hasta=2026-11-30');
@@ -647,6 +703,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.queryByRole('textbox', { name: 'Desde' })).not.toBeInTheDocument();
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
       expect.not.objectContaining({ fecha_desde: expect.anything(), fecha_hasta: expect.anything() }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
   });
 

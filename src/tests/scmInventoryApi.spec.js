@@ -38,6 +38,19 @@ describe('explorador paginado del Kardex', () => {
     });
   });
 
+  it('propaga AbortSignal de lista sin serializarlo como filtro', async () => {
+    const signal = new AbortController().signal;
+    const params = { q: 'nuevo' };
+
+    await explorarSaldosInventarioScm(params, { signal });
+
+    expect(getMock).toHaveBeenCalledWith('/scm/v1/inventario/explorador', {
+      headers: { 'X-Actor-Id': '8' },
+      signal,
+      params: { q: 'nuevo' },
+    });
+  });
+
   it('envía unidad KG como filtro explícito en los movimientos', async () => {
     await listarMovimientosInventarioScm({ unidad: 'KG' });
 

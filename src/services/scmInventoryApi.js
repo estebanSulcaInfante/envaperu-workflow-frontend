@@ -9,9 +9,14 @@ const config = (idempotent = false) => ({
 });
 
 const data = async (request) => (await request()).data;
+const listRequest = (params = {}, options = {}, defaults = {}) => ({
+  ...config(),
+  ...(options.signal ? { signal: options.signal } : {}),
+  params: { ...defaults, ...params },
+});
 
-export const explorarSaldosInventarioScm = (params = {}) => data(
-  () => api.get('/scm/v1/inventario/explorador', { ...config(), params }),
+export const explorarSaldosInventarioScm = (params = {}, options = {}) => data(
+  () => api.get('/scm/v1/inventario/explorador', listRequest(params, options)),
 );
 
 // Compatibilidad para consumidores ajenos al explorador. La vista principal
@@ -20,8 +25,8 @@ export const listarSaldosInventarioScm = () => data(
   () => api.get('/scm/v1/inventario/saldos', config()),
 );
 
-export const listarMovimientosInventarioScm = (params = {}) => data(
-  () => api.get('/scm/v1/inventario/movimientos', { ...config(), params: { limite: 100, ...params } }),
+export const listarMovimientosInventarioScm = (params = {}, options = {}) => data(
+  () => api.get('/scm/v1/inventario/movimientos', listRequest(params, options, { limite: 100 })),
 );
 
 export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {

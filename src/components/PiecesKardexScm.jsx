@@ -481,35 +481,29 @@ const formatTotal = (value) => value === null
   ? '—'
   : `${value.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} KG`;
 
-function SummaryCards({ totals, asOf, loading, error, blocked = false }) {
+function SummaryCards({ tab, totals, asOf, loading, error, blocked = false }) {
   if (blocked || error) return null;
-  if (loading)
-    return (
-      <Alert severity="info" role="status">
-        Cargando totales del listado…
-      </Alert>
-    );
-  if (!totals)
+  if (!totals && !loading)
     return (
       <Alert severity="info">
         El listado no informó totales para este alcance.
       </Alert>
     );
-  const cards = totals.tab === 'movements'
+  const cards = (totals?.tab || tab) === 'movements'
     ? [
-      ['Entradas', totals.entradas],
-      ['Salidas', totals.salidas],
-      ['Saldo del período', totals.saldoNeto, 'Entradas menos salidas.'],
+      ['Entradas', totals?.entradas ?? null],
+      ['Salidas', totals?.salidas ?? null],
+      ['Saldo del período', totals?.saldoNeto ?? null, 'Entradas menos salidas.'],
     ]
     : [
-      ['Stock registrado', totals.physical],
-      ['Reservado', totals.reserved],
-      ['No disponible', totals.unavailable],
-      ['Libre', totals.free],
+      ['Stock registrado', totals?.physical ?? null],
+      ['Reservado', totals?.reserved ?? null],
+      ['No disponible', totals?.unavailable ?? null],
+      ['Libre', totals?.free ?? null],
     ];
   return (
     <>
-      <Stack direction="row" flexWrap="wrap" gap={1.25}>
+      <Stack direction="row" flexWrap="wrap" gap={1.25} aria-busy={loading || undefined}>
         {cards.map(([label, value, description]) => (
           <Paper
             key={label}
@@ -526,7 +520,7 @@ function SummaryCards({ totals, asOf, loading, error, blocked = false }) {
           </Paper>
         ))}
         <Typography variant="caption" color="text.secondary" sx={{ flexBasis: '100%' }}>
-              Actualizado: {formatLimaDate(asOf)} (Lima)
+              {loading ? 'Cargando totales…' : `Actualizado: ${formatLimaDate(asOf)} (Lima)`}
         </Typography>
       </Stack>
     </>
@@ -554,6 +548,7 @@ function PiecesKardexWorkspace({ can }) {
     sort,
     limit: rowsPerPage,
   } = readUrlFilters(searchParams);
+  const effectiveQuery = debouncedQuery.trim();
   const pieceIdsKey = pieceIdsParam(pieceIds);
   const urlKey = searchParams.toString();
   const inventoryView = ['inventario', 'inventario-inicial'].includes(searchParams.get('vista'));
@@ -566,7 +561,7 @@ function PiecesKardexWorkspace({ can }) {
   const dateRangeError = activeTab === 'movements' ? dateRangeMessage(dateFrom, dateTo) : '';
   const criteria = JSON.stringify([
     activeTab,
-    debouncedQuery,
+    effectiveQuery,
     location,
     availability,
     activeTab === 'movements' ? dateFrom : '',
@@ -587,6 +582,7 @@ function PiecesKardexWorkspace({ can }) {
   const [exportNotice, setExportNotice] = useState('');
   const [initialRefreshVersion, setInitialRefreshVersion] = useState(0);
   const exportController = useRef(null);
+  const tableController = useRef(null);
   const exportRequest = useRef({ table: selectedTab, specificParams: {} });
   const mountedRef = useRef(true);
   const requestKey = JSON.stringify([criteria, page, cursor]);
@@ -604,6 +600,9 @@ function PiecesKardexWorkspace({ can }) {
     () => selectedFromUrl(pieceIdsKey ? pieceIdsKey.split(',').filter(Boolean) : [], pieceLabel, pieceOptions),
     [pieceIdsKey, pieceLabel, pieceOptions],
   );
+  const pendingFreeText = !selectedPieceOptions.length
+    && draft?.urlKey === urlKey
+    && draft.value !== debouncedQuery;
 
   const refresh = () => {
     setRefreshVersion((value) => value + 1);
@@ -619,7 +618,7 @@ function PiecesKardexWorkspace({ can }) {
       ...(table === 'balances' || table === 'movements' ? PIECES_QUERY : {}),
       ...(table === 'balances' && availability !== 'TODOS' ? { disponibilidad: availability } : {}),
       ...(table !== 'initial' && location !== 'TODAS' ? { ubicacion: location } : {}),
-      ...(table !== 'initial' && debouncedQuery ? { q: debouncedQuery } : {}),
+      ...(table !== 'initial' && effectiveQuery ? { q: effectiveQuery } : {}),
       ...(table === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
       ...(table === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
       ...(pieceIdsKey ? { pieza_id: pieceIdsKey } : {}),
@@ -707,9 +706,12 @@ function PiecesKardexWorkspace({ can }) {
   useEffect(() => {
     if (inventoryView) return undefined;
     let active = true;
+    tableController.current?.abort();
+    const controller = new AbortController();
+    tableController.current = controller;
     const requestParams = {
       ...PIECES_QUERY,
-      ...(debouncedQuery ? { q: debouncedQuery } : {}),
+      ...(effectiveQuery ? { q: effectiveQuery } : {}),
       ...(location !== 'TODAS' ? { ubicacion: location } : {}),
       ...(activeTab === 'balances' ? { disponibilidad: availability } : {}),
       ...(activeTab === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
@@ -723,18 +725,20 @@ function PiecesKardexWorkspace({ can }) {
       setTableResult({ key: requestKey, version: refreshVersion, items: [], meta: pageFrom() });
       return () => {
         active = false;
+        controller.abort();
       };
     }
     const request =
       activeTab === 'balances'
-        ? explorarSaldosInventarioScm(requestParams)
-        : listarMovimientosInventarioScm(requestParams);
+        ? explorarSaldosInventarioScm(requestParams, { signal: controller.signal })
+        : listarMovimientosInventarioScm(requestParams, { signal: controller.signal });
     request
       .then((payload) => {
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         const items = (payload?.items || []).filter((item) => unit(item) === 'KG');
         const result = {
           key: requestKey,
+          tab: activeTab,
           version: refreshVersion,
           items,
           meta: pageFrom(payload, items.length),
@@ -745,10 +749,11 @@ function PiecesKardexWorkspace({ can }) {
         setTableResult(result);
       })
       .catch((cause) => {
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         setTableResult((previous) => ({
           ...(previous?.key === requestKey ? previous : {}),
           key: requestKey,
+          tab: activeTab,
           version: refreshVersion,
           totals: null,
           asOf: null,
@@ -757,10 +762,14 @@ function PiecesKardexWorkspace({ can }) {
       });
     return () => {
       active = false;
+      controller.abort();
+      if (tableController.current === controller) tableController.current = null;
     };
-  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, pieceIdsKey, requestKey, refreshVersion, rowsPerPage, sort]);
+  }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, effectiveQuery, inventoryView, location, pieceIdsKey, requestKey, refreshVersion, rowsPerPage, sort]);
 
-  const totals = currentTable?.totals || null;
+  const templateRows = tableResult?.tab === activeTab ? tableResult.items || EMPTY_ROWS : EMPTY_ROWS;
+  const displayRows = busy ? templateRows : rows;
+  const totals = busy ? null : currentTable?.totals || null;
   const locationOptions = useMemo(() => {
     const values = new Map(
       (Array.isArray(summary.ubicaciones) ? summary.ubicaciones : [])
@@ -822,8 +831,8 @@ function PiecesKardexWorkspace({ can }) {
     globalThis.clearTimeout(queryTimer.current);
     queryTimer.current = globalThis.setTimeout(() => {
       setDraft(null);
-      updateUrl({ q: value.trim() });
-    }, 250);
+      updateUrl({ q: value.trim() ? value : null });
+    }, 300);
   };
 
   const pageHeader = (
@@ -831,7 +840,7 @@ function PiecesKardexWorkspace({ can }) {
       title="Inventario de piezas y WIP"
       actions={
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-          <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh}>
+          <Button startIcon={<RefreshIcon />} variant="outlined" onClick={refresh} disabled={pendingFreeText}>
             Actualizar
           </Button>
         </Stack>
@@ -961,8 +970,9 @@ function PiecesKardexWorkspace({ can }) {
                   </Alert>
                 )}
                 <SummaryCards
+                  tab={activeTab}
                   totals={totals}
-                  asOf={currentTable?.asOf || null}
+                  asOf={busy ? null : currentTable?.asOf || null}
                   loading={busy}
                   error={error}
                   blocked={Boolean(dateRangeError)}
@@ -1156,14 +1166,14 @@ function PiecesKardexWorkspace({ can }) {
                 )}
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
                   <Typography variant="body2" color="text.secondary">
-                    <strong>{rows.length}</strong> de {pageMeta.total} registro(s) visibles
+                    <strong>{busy ? '—' : rows.length}</strong> de {busy ? '—' : pageMeta.total} registro(s) visibles
                   </Typography>
                   <Button
                     size="small"
                     variant="outlined"
                     startIcon={exportState === 'loading' ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />}
                     onClick={() => downloadExport(activeTab)}
-                    disabled={exportState === 'loading' || Boolean(dateRangeError)}
+                    disabled={exportState === 'loading' || Boolean(dateRangeError) || pendingFreeText}
                     aria-label={exportState === 'loading' ? 'Generando descarga de Excel' : `Descargar ${activeTab === 'movements' ? 'movimientos' : 'saldos'} en Excel`}
                   >
                     {exportState === 'loading' ? 'Generando…' : 'Descargar Excel'}
@@ -1171,28 +1181,33 @@ function PiecesKardexWorkspace({ can }) {
                 </Stack>
               </Stack>
               <Divider />
-              {busy ? (
-                <Alert severity="info" role="status" aria-label="Cargando tabla del Kardex">
-                  Cargando resultados…
-                </Alert>
-              ) : activeTab === 'movements' ? (
-                <MovementGrid items={rows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" showPieceMetadata />
-              ) : (
-                <BalanceGrid
-                  items={rows}
-                  busy={Boolean(error)}
-                  compact
-                  ariaLabel="Stock registrado"
-                  balanceLabel="Stock registrado"
-                  showPieceMetadata
-                  showLastMovementLink
-                  emptyMessage={
-                    debouncedQuery || location !== 'TODAS' || availability !== 'TODOS'
-                      ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
-                      : 'No hay saldos de piezas y WIP en el alcance activo.'
-                  }
-                />
-              )}
+              <Box sx={{ position: 'relative' }}>
+                <Box sx={{ visibility: busy ? 'hidden' : 'visible' }} aria-hidden={busy || undefined}>
+                  {activeTab === 'movements' ? (
+                    <MovementGrid items={displayRows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" showPieceMetadata />
+                  ) : (
+                    <BalanceGrid
+                      items={displayRows}
+                      busy={Boolean(error)}
+                      compact
+                      ariaLabel="Stock registrado"
+                      balanceLabel="Stock registrado"
+                      showPieceMetadata
+                      showLastMovementLink
+                      emptyMessage={
+                        effectiveQuery || location !== 'TODAS' || availability !== 'TODOS'
+                          ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
+                          : 'No hay saldos de piezas y WIP en el alcance activo.'
+                      }
+                    />
+                  )}
+                </Box>
+                {busy && (
+                  <Alert severity="info" role="status" aria-label="Cargando tabla del Kardex" sx={{ position: 'absolute', inset: 0, alignItems: 'flex-start' }}>
+                    Cargando resultados…
+                  </Alert>
+                )}
+              </Box>
               <Divider />
               <TablePagination
                 component="div"
