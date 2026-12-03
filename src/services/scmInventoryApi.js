@@ -29,6 +29,10 @@ export const listarMovimientosInventarioScm = (params = {}, options = {}) => dat
   () => api.get('/scm/v1/inventario/movimientos', listRequest(params, options, { limite: 100 })),
 );
 
+export const listarPesajesInventarioScm = (params = {}, options = {}) => data(
+  () => api.get('/scm/v1/inventario/kardex-piezas/pesajes', listRequest(params, options, { pagina: 1, limite: 25 })),
+);
+
 export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
   const request = { ...config(), responseType: 'blob', ...(options.signal ? { signal: options.signal } : {}) };
   if (piezaId !== null && piezaId !== undefined && piezaId !== '') {

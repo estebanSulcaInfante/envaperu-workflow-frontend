@@ -2,7 +2,7 @@ import { createTheme, ThemeProvider } from '@mui/material';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import PiecesKardexScm from '../components/PiecesKardexScm';
 
 const inventoryApi = vi.hoisted(() => ({
@@ -10,6 +10,7 @@ const inventoryApi = vi.hoisted(() => ({
   exportarKardexPiezasScm: vi.fn(),
   obtenerInventarioPiezasScm: vi.fn(),
   listarMovimientosInventarioScm: vi.fn(),
+  listarPesajesInventarioScm: vi.fn(),
 }));
 const warehouseApi = vi.hoisted(() => ({
   obtenerAlcanceAlmacenScm: vi.fn(),
@@ -27,10 +28,14 @@ vi.mock('../context/ScmActorContext', () => ({
 }));
 
 const LocationProbe = () => <output data-testid="location-search">{useLocation().search}</output>;
+const BackProbe = () => {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(-1)}>Atrás de prueba</button>;
+};
 
-const renderView = (path = '/', { probe = false } = {}) => render(
+const renderView = (path = '/', { probe = false, back = false } = {}) => render(
   <ThemeProvider theme={createTheme()}>
-    <MemoryRouter initialEntries={[path]}><PiecesKardexScm />{probe && <LocationProbe />}</MemoryRouter>
+    <MemoryRouter initialEntries={[path]}><PiecesKardexScm />{probe && <LocationProbe />}{back && <BackProbe />}</MemoryRouter>
   </ThemeProvider>,
 );
 
@@ -56,7 +61,15 @@ describe('Kardex especializado de piezas y WIP', () => {
     });
     inventoryApi.explorarSaldosInventarioScm.mockResolvedValue(balancePage());
     inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({ items: [] });
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
     inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({ items: [], zonas: [] });
+  });
+
+  it('indica el alcance al consultar el historial sin permiso de pesajes de Producción', async () => {
+    actor.can.mockImplementation((permission) => permission === 'INVENTARIO_VER');
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-001');
+    expect(await screen.findByText(/Los pesajes de Producción requieren el permiso/)).toBeVisible();
+    expect(await screen.findByText('No hay pesajes visibles para esta consulta.')).toBeVisible();
   });
 
   it('mantiene disponible la pestaña de inventario inicial sin consultarlo mientras la vista principal sigue abierta', async () => {
@@ -77,6 +90,95 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(tablist.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(panel).getByRole('heading', { name: 'Inventario por habitación' })).toBeVisible();
     expect(screen.queryByText('Consulta saldos, movimientos e inventario físico por habitación de piezas y subensambles en kilos.')).not.toBeInTheDocument();
+  });
+
+  it('carga el historial de pesajes sólo al abrirlo y conserva la ruta estable de la vista', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({
+      items: [{
+        id: 'pes-1', manga: 'M-001', fecha: '2026-11-30T15:00:00Z', operacion: 'CONTROL_INVENTARIO',
+        pieza: 'Asa', color: 'Azul', bruto_kg: '12.000', tara_kg: '2.000', neto_kg: '10.000',
+        variacion_kg: null, estado: 'EN_REVISION', zona: 'Almacén general',
+      }],
+      total: 1,
+    });
+    renderView('/almacen/kardex-piezas');
+
+    expect(inventoryApi.listarPesajesInventarioScm).not.toHaveBeenCalled();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Historial de pesajes' }));
+    expect(await screen.findByRole('heading', { name: 'Historial de pesajes' })).toBeVisible();
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenCalledWith(
+      expect.objectContaining({ pagina: 1, limite: 25 }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    ));
+    expect(screen.getByText('30/11/2026, 10:00')).toBeVisible();
+    expect(screen.getByText('Control de inventario')).toBeVisible();
+    expect(screen.getByText('—')).toBeVisible();
+    expect(screen.getByText('M-001')).toBeVisible();
+  });
+
+  it('hidrata el filtro exacto de manga desde URL, distingue cero de ausente y al quitarlo consulta todas', async () => {
+    inventoryApi.listarPesajesInventarioScm
+      .mockResolvedValueOnce({ items: [{
+        id: 'pes-2', manga: 'M-EXACTA', fecha: '2026-11-30T15:00:00Z', operacion: 'RECEPCION_ALMACEN',
+        pieza: 'Cuerpo', color: 'Rojo', bruto_kg: '0', tara_kg: null, neto_kg: '0', variacion_kg: '0', estado: null, zona: null,
+      }], total: 1 })
+      .mockResolvedValueOnce({ items: [], total: 0 });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-EXACTA');
+
+    const mangaFilter = await screen.findByRole('textbox', { name: 'Filtrar por manga exacta' });
+    expect(mangaFilter).toHaveValue('M-EXACTA');
+    expect(screen.getByRole('button', { name: 'Quitar filtro de manga exacta' })).toBeVisible();
+    expect(screen.getAllByText(/0[,.]000 kg/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Ausente').length).toBeGreaterThan(0);
+    expect(screen.getByText('Sin zona registrada')).toBeVisible();
+    expect(screen.getByText('Recepción en almacén')).toBeVisible();
+    await userEvent.clear(mangaFilter);
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm.mock.calls.some(([params]) => !Object.prototype.hasOwnProperty.call(params, 'manga'))).toBe(true));
+    expect(inventoryApi.listarPesajesInventarioScm.mock.calls.at(-1)[0]).not.toHaveProperty('manga');
+  });
+
+  it('abre el mismo historial con filtro exacto desde el detalle por manga', async () => {
+    inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({ items: [{
+      manga: 'M-DEEP', pieza: 'Asa', color: 'Verde', zona_codigo: 'Z1', zona: 'Almacén general',
+      neto_kg: '4', disponible_kg: '4',
+    }], zonas: [] });
+    renderView('/almacen/kardex-piezas?vista=inventario');
+    const manga = await screen.findByRole('link', { name: 'M-DEEP' });
+    expect(manga).toHaveAttribute('href', '/almacen/kardex-piezas?vista=pesajes&manga=M-DEEP');
+  });
+
+  it('persiste búsqueda y zona del inventario por habitación y las recupera al volver desde pesajes', async () => {
+    inventoryApi.obtenerInventarioPiezasScm.mockResolvedValue({ items: [{
+      manga: 'M-CONTEXTO', pieza: 'Asa', color: 'Azul', zona_codigo: 'Z1', zona: 'Zona uno', neto_kg: '4', disponible_kg: '4',
+    }], zonas: [{ codigo: 'Z1', nombre: 'Zona uno' }] });
+    renderView('/almacen/kardex-piezas?vista=inventario', { probe: true, back: true });
+    expect(await screen.findByText('M-CONTEXTO')).toBeVisible();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Buscar manga, pieza u orden' }), 'M-CONTEXTO');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Zona física' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Zona uno' }));
+    expect(screen.getByTestId('location-search')).toHaveTextContent('vista=inventario');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('inventario_q=M-CONTEXTO');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('inventario_zona=Z1');
+    await userEvent.click(screen.getByRole('link', { name: 'M-CONTEXTO' }));
+    expect(screen.getByRole('textbox', { name: 'Filtrar por manga exacta' })).toHaveValue('M-CONTEXTO');
+    await userEvent.click(screen.getByRole('button', { name: 'Atrás de prueba' }));
+    expect(await screen.findByRole('textbox', { name: 'Buscar manga, pieza u orden' })).toHaveValue('M-CONTEXTO');
+    expect(screen.getByRole('combobox', { name: 'Zona física' })).toHaveTextContent('Zona uno');
+  });
+
+  it('mantiene foco mientras confirma el filtro de manga y no consulta la página anterior durante el debounce', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-FOCUS');
+    const mangaFilter = await screen.findByRole('textbox', { name: 'Filtrar por manga exacta' });
+    await userEvent.clear(mangaFilter);
+    await userEvent.type(mangaFilter, 'M-LARGO');
+    expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenCalledTimes(2));
+    expect(document.activeElement).toBe(mangaFilter);
+    expect(inventoryApi.listarPesajesInventarioScm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ manga: 'M-LARGO', pagina: 1 }),
+      expect.anything(),
+    );
   });
 
   it('mantiene rótulos estables y la misma referencia de pestañas al cambiar de vista', async () => {

@@ -15,6 +15,7 @@ import {
   obtenerInventarioInicialPiezasScm,
   obtenerInventarioPiezasScm,
   listarMovimientosInventarioScm,
+  listarPesajesInventarioScm,
 } from '../services/scmInventoryApi';
 
 describe('explorador paginado del Kardex', () => {
@@ -57,6 +58,17 @@ describe('explorador paginado del Kardex', () => {
     expect(getMock).toHaveBeenCalledWith('/scm/v1/inventario/movimientos', {
       headers: { 'X-Actor-Id': '8' },
       params: { limite: 100, unidad: 'KG' },
+    });
+  });
+
+  it('consulta pesajes paginados con manga opcional y propaga la cancelación', async () => {
+    const signal = new AbortController().signal;
+    await listarPesajesInventarioScm({ manga: 'M-001', pagina: 2, limite: 100 }, { signal });
+
+    expect(getMock).toHaveBeenCalledWith('/scm/v1/inventario/kardex-piezas/pesajes', {
+      headers: { 'X-Actor-Id': '8' },
+      signal,
+      params: { pagina: 2, limite: 100, manga: 'M-001' },
     });
   });
 
