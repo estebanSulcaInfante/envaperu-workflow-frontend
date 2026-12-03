@@ -451,67 +451,66 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false })
   );
 }
 
-const summarize = (summary) => {
-  const candidates = summary?.piezas_kg || summary?.piezas_wip || [];
-  return (Array.isArray(candidates) ? candidates : []).reduce(
-    (totals, item) => {
-      const physical = number(item.fisico ?? item.cantidad_fisica);
-      const reserved = number(item.reservado ?? item.cantidad_reservada);
-      const unavailable = number(item.no_disponible ?? item.cantidad_no_disponible);
-      const free = item.libre ?? item.cantidad_libre ?? physical - reserved - unavailable;
-      return {
-        physical: totals.physical + physical,
-        reserved: totals.reserved + reserved,
-        unavailable: totals.unavailable + unavailable,
-        free: totals.free + number(free),
-      };
-    },
-    { physical: 0, reserved: 0, unavailable: 0, free: 0 },
-  );
+const totalMetric = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 };
 
-function SummaryCards({ totals, asOf, loading, error, hasData, onRetry }) {
-  if (error && !hasData)
-    return (
-      <Alert
-        severity="warning"
-        action={
-          <Button color="inherit" onClick={onRetry}>
-            Reintentar
-          </Button>
-        }
-      >
-        Resumen de piezas y WIP no disponible.
-      </Alert>
-    );
+const activeKardexTotals = (tab, payload) => {
+  const raw = payload?.totales;
+  if (!raw || typeof raw !== 'object') return null;
+  if (tab === 'movements') {
+    return {
+      tab,
+      entradas: totalMetric(raw.entradas_kg),
+      salidas: totalMetric(raw.salidas_kg),
+      saldoNeto: totalMetric(raw.saldo_neto_kg),
+    };
+  }
+  return {
+    tab,
+    physical: totalMetric(raw.fisico_kg),
+    reserved: totalMetric(raw.reservado_kg),
+    unavailable: totalMetric(raw.no_disponible_kg),
+    free: totalMetric(raw.libre_kg),
+  };
+};
+
+const formatTotal = (value) => value === null
+  ? '—'
+  : `${value.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} KG`;
+
+function SummaryCards({ totals, asOf, loading, error, blocked = false }) {
+  if (blocked || error) return null;
   if (loading)
     return (
       <Alert severity="info" role="status">
-        Cargando resumen de piezas y WIP…
+        Cargando totales del listado…
       </Alert>
     );
-  const cards = [
-    ['Saldo registrado', totals.physical],
-    ['Reservado', totals.reserved],
-    ['No disponible', totals.unavailable],
-    ['Libre', totals.free],
-  ];
+  if (!totals)
+    return (
+      <Alert severity="info">
+        El listado no informó totales para este alcance.
+      </Alert>
+    );
+  const cards = totals.tab === 'movements'
+    ? [
+      ['Entradas', totals.entradas],
+      ['Salidas', totals.salidas],
+      ['Saldo del período', totals.saldoNeto, 'Entradas menos salidas.'],
+    ]
+    : [
+      ['Stock registrado', totals.physical],
+      ['Reservado', totals.reserved],
+      ['No disponible', totals.unavailable],
+      ['Libre', totals.free],
+    ];
   return (
     <>
-      {error && (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" onClick={onRetry}>
-              Reintentar
-            </Button>
-          }
-        >
-          Resumen desactualizado. Se muestra la última consulta disponible.
-        </Alert>
-      )}
       <Stack direction="row" flexWrap="wrap" gap={1.25}>
-        {cards.map(([label, value]) => (
+        {cards.map(([label, value, description]) => (
           <Paper
             key={label}
             variant="outlined"
@@ -520,9 +519,10 @@ function SummaryCards({ totals, asOf, loading, error, hasData, onRetry }) {
             <Typography variant="overline" color="primary" fontWeight={900}>
               {label}
             </Typography>
-            <Typography variant="h5" fontWeight={850} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-              {value.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} KG
+            <Typography variant="h5" fontWeight={850} sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: { xs: '1.15rem', sm: '1.5rem' }, letterSpacing: '-0.02em' }}>
+              {formatTotal(value)}
             </Typography>
+            {description && <Typography variant="caption" color="text.secondary">{description}</Typography>}
           </Paper>
         ))}
         <Typography variant="caption" color="text.secondary" sx={{ flexBasis: '100%' }}>
@@ -579,6 +579,7 @@ function PiecesKardexWorkspace({ can }) {
   const page = pagination.criteria === criteria ? pagination.page : 0;
   const cursor = page ? pagination.cursors[page] : null;
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [summaryRetryVersion, setSummaryRetryVersion] = useState(0);
   const [tableResult, setTableResult] = useState(null);
   const [summaryResult, setSummaryResult] = useState(null);
   const [exportState, setExportState] = useState('idle');
@@ -597,9 +598,7 @@ function PiecesKardexWorkspace({ can }) {
   const stale = Boolean(error && currentTable?.updatedAt);
   const lastUpdatedAt = currentTable?.updatedAt;
   const summary = summaryResult?.data || EMPTY_SUMMARY;
-  const summaryBusy = summaryResult?.version !== refreshVersion;
   const summaryError = summaryResult?.error;
-  const asOf = summary.as_of;
   const pieceOptions = useMemo(() => selectorOptions(summary), [summary]);
   const selectedPieceOptions = useMemo(
     () => selectedFromUrl(pieceIdsKey ? pieceIdsKey.split(',').filter(Boolean) : [], pieceLabel, pieceOptions),
@@ -610,6 +609,8 @@ function PiecesKardexWorkspace({ can }) {
     setRefreshVersion((value) => value + 1);
     if (inventoryView) setInitialRefreshVersion((value) => value + 1);
   };
+
+  const retrySummary = () => setSummaryRetryVersion((value) => value + 1);
 
   const downloadExport = async (table = selectedTab, specificParams = {}) => {
     exportRequest.current = { table, specificParams };
@@ -701,7 +702,7 @@ function PiecesKardexWorkspace({ can }) {
     return () => {
       active = false;
     };
-  }, [inventoryView, refreshVersion]);
+  }, [inventoryView, refreshVersion, summaryRetryVersion]);
 
   useEffect(() => {
     if (inventoryView) return undefined;
@@ -737,6 +738,8 @@ function PiecesKardexWorkspace({ can }) {
           version: refreshVersion,
           items,
           meta: pageFrom(payload, items.length),
+          totals: activeKardexTotals(activeTab, payload),
+          asOf: payload?.as_of || null,
           updatedAt: payload?.as_of || new Date().toISOString(),
         };
         setTableResult(result);
@@ -747,6 +750,8 @@ function PiecesKardexWorkspace({ can }) {
           ...(previous?.key === requestKey ? previous : {}),
           key: requestKey,
           version: refreshVersion,
+          totals: null,
+          asOf: null,
           error: mensajeErrorScm(cause, 'No se pudo cargar el Inventario de piezas y WIP.'),
         }));
       });
@@ -755,7 +760,7 @@ function PiecesKardexWorkspace({ can }) {
     };
   }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, debouncedQuery, inventoryView, location, pieceIdsKey, requestKey, refreshVersion, rowsPerPage, sort]);
 
-  const totals = useMemo(() => summarize(summary), [summary]);
+  const totals = currentTable?.totals || null;
   const locationOptions = useMemo(() => {
     const values = new Map(
       (Array.isArray(summary.ubicaciones) ? summary.ubicaciones : [])
@@ -939,7 +944,7 @@ function PiecesKardexWorkspace({ can }) {
                       </Button>
                     }
                   >
-                    {error}
+                    {error}{summaryError ? ' No se pudo cargar el catálogo de piezas.' : ''}
                   </Alert>
                 )}
                 {stale && (
@@ -957,12 +962,24 @@ function PiecesKardexWorkspace({ can }) {
                 )}
                 <SummaryCards
                   totals={totals}
-                  asOf={asOf}
-                  loading={summaryBusy}
-                  error={summaryError}
-                  hasData={Object.keys(summary).length > 0}
-                  onRetry={refresh}
+                  asOf={currentTable?.asOf || null}
+                  loading={busy}
+                  error={error}
+                  blocked={Boolean(dateRangeError)}
                 />
+                {summaryError && !error && !dateRangeError && (
+                  <Alert
+                    severity="warning"
+                    aria-label="Catálogo de piezas no disponible"
+                    action={(
+                      <Button color="inherit" onClick={retrySummary}>
+                        Reintentar catálogo
+                      </Button>
+                    )}
+                  >
+                    No se pudo cargar el catálogo de piezas. Puedes continuar con los resultados y sus totales; reintenta para seleccionar piezas exactas.
+                  </Alert>
+                )}
                 <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ width: '100%' }}>
                   <Autocomplete
                     multiple
@@ -1165,8 +1182,8 @@ function PiecesKardexWorkspace({ can }) {
                   items={rows}
                   busy={Boolean(error)}
                   compact
-                  ariaLabel="Saldo registrado"
-                  balanceLabel="Saldo registrado"
+                  ariaLabel="Stock registrado"
+                  balanceLabel="Stock registrado"
                   showPieceMetadata
                   showLastMovementLink
                   emptyMessage={

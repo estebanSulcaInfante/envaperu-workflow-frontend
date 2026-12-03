@@ -38,6 +38,7 @@ const balancePage = (items = []) => ({
   items,
   page: { total: items.length, has_more: false, next_cursor: null, limit: 25 },
   as_of: '2026-11-30T16:00:00Z',
+  totales: { fisico_kg: '12.500', reservado_kg: '2.000', no_disponible_kg: '0.000', libre_kg: '10.500' },
 });
 describe('Kardex especializado de piezas y WIP', () => {
   beforeEach(() => {
@@ -227,8 +228,65 @@ describe('Kardex especializado de piezas y WIP', () => {
     const query = inventoryApi.explorarSaldosInventarioScm.mock.calls.at(-1)[0];
     expect(query).not.toHaveProperty('scope');
     expect(query).not.toHaveProperty('kardex', 'MATERIALES');
-    expect(screen.getAllByText(/Saldo registrado/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Stock registrado/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/12.50 KG/)).toBeVisible();
+  });
+
+  it('usa los totales paginados activos para las tarjetas de Saldos', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockResolvedValue({
+      ...balancePage([{ id: 'saldo-1', cantidad_fisica: '12.500', unidad: 'KG' }]),
+      totales: { fisico_kg: '22', reservado_kg: '3', no_disponible_kg: '0', libre_kg: '19' },
+    });
+    renderView();
+
+    expect((await screen.findAllByText('Stock registrado')).length).toBeGreaterThan(0);
+    expect(screen.getByText('22.00 KG')).toBeVisible();
+    expect(screen.getByText('3.00 KG')).toBeVisible();
+    expect(screen.getAllByText('0.00 KG').length).toBeGreaterThan(0);
+    expect(screen.getByText('19.00 KG')).toBeVisible();
+    expect(screen.queryByText('12.50 KG')).not.toBeInTheDocument();
+  });
+
+  it('avisa en el buscador si falla el catálogo y lo recupera sin recargar la tabla', async () => {
+    warehouseApi.obtenerResumenInventarioScm
+      .mockRejectedValueOnce(new Error('catalog-offline'))
+      .mockResolvedValueOnce({ articulos: [], piezas: [], piezas_kg: [] });
+    renderView();
+
+    expect(await screen.findByRole('alert', { name: 'Catálogo de piezas no disponible' })).toBeVisible();
+    expect(screen.getByText('12.50 KG')).toBeVisible();
+    expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar catálogo' }));
+    await waitFor(() => expect(warehouseApi.obtenerResumenInventarioScm).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('alert', { name: 'Catálogo de piezas no disponible' })).not.toBeInTheDocument();
+    expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledTimes(1);
+  });
+
+  it('combina fallos de tabla y catálogo en una sola recuperación', async () => {
+    warehouseApi.obtenerResumenInventarioScm.mockRejectedValueOnce(new Error('catalog-offline'));
+    inventoryApi.explorarSaldosInventarioScm.mockRejectedValueOnce(new Error('table-offline'));
+    renderView();
+
+    expect(await screen.findByText(/No se pudo cargar el catálogo de piezas/i)).toBeVisible();
+    expect(screen.getAllByRole('button', { name: /Reintentar/i })).toHaveLength(1);
+  });
+
+  it('usa los totales paginados activos para las tarjetas de Movimientos', async () => {
+    inventoryApi.listarMovimientosInventarioScm.mockResolvedValue({
+      items: [],
+      page: { total: 0, has_more: false, next_cursor: null, limit: 25 },
+      as_of: '2026-11-30T16:00:00Z',
+      totales: { entradas_kg: '5', salidas_kg: '2', saldo_neto_kg: '3' },
+    });
+    renderView('/almacen/kardex-piezas?tab=movements');
+
+    expect(await screen.findByText('Entradas')).toBeVisible();
+    expect(screen.getByText('5.00 KG')).toBeVisible();
+    expect(screen.getByText('Salidas')).toBeVisible();
+    expect(screen.getByText('2.00 KG')).toBeVisible();
+    expect(screen.getByText('Saldo del período')).toBeVisible();
+    expect(screen.getByText('3.00 KG')).toBeVisible();
+    expect(screen.getByText(/Entradas menos salidas/i)).toBeVisible();
   });
 
   it('consulta movimientos KG al cambiar de pestaña y conserva sólo lectura', async () => {
@@ -369,14 +427,14 @@ describe('Kardex especializado de piezas y WIP', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
     expect(await screen.findByText(/última respuesta válida/i)).toBeVisible();
     expect(screen.getByText(/PZ-STALE/)).toBeVisible();
+    expect(screen.queryByText('12.50 KG')).not.toBeInTheDocument();
   });
 
-  it('mantiene los kilos del resumen si falla la actualización', async () => {
+  it('mantiene los KPIs activos si falla el resumen auxiliar', async () => {
     renderView();
     expect(await screen.findByText('12.50 KG')).toBeVisible();
     warehouseApi.obtenerResumenInventarioScm.mockRejectedValueOnce(new Error('offline'));
     await userEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
-    expect(await screen.findByText(/Resumen desactualizado/i)).toBeVisible();
     expect(screen.getByText('12.50 KG')).toBeVisible();
   });
 
@@ -433,7 +491,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(movementLink).not.toHaveAttribute('href', expect.stringContaining('saldo_id='));
     expect(movementLink).toHaveTextContent('30/11/2026, 10:00');
     expect(screen.getByText('Sin movimientos')).toBeVisible();
-    expect(within(screen.getByRole('table', { name: 'Saldo registrado' })).queryByText('Actualizado')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('table', { name: 'Stock registrado' })).queryByText('Actualizado')).not.toBeInTheDocument();
     expect(screen.queryByText('01/11/2026')).not.toBeInTheDocument();
   });
 
