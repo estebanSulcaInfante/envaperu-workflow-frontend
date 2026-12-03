@@ -20,6 +20,7 @@ import {
   useMediaQuery,
 } from '@mui/material';
 import ClearIcon from '@mui/icons-material/Clear';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import { useEffect, useRef, useState } from 'react';
 import { listarPesajesInventarioScm } from '../services/scmInventoryApi';
 import { mensajeErrorScm } from '../services/scmEngineeringApi';
@@ -85,6 +86,9 @@ export default function PesajesHistoryView({
   onDateChange,
   dateFromKey = 'fecha_desde',
   dateToKey = 'fecha_hasta',
+  exporting = false,
+  onExport,
+  exportFeedback = null,
 }) {
   const isNarrow = useMediaQuery('(max-width:899px)');
   const [draftManga, setDraftManga] = useState(manga);
@@ -166,6 +170,18 @@ export default function PesajesHistoryView({
   const loading = !dateRangeError && (draftManga.trim() !== manga.trim() || result.key !== requestKey || result.status === 'loading');
   const error = !dateRangeError && !loading && result.status === 'error';
   const ready = !dateRangeError && !loading && result.status === 'ready';
+  const exportButton = (
+    <Button
+      size="small"
+      variant="outlined"
+      startIcon={exporting ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />}
+      onClick={onExport}
+      disabled={!ready || exporting || Boolean(dateRangeError) || draftManga.trim() !== manga.trim()}
+      aria-label={exporting ? 'Generando descarga del historial de pesajes' : 'Descargar historial de pesajes en Excel'}
+    >
+      {exporting ? 'Generando…' : 'Descargar Excel'}
+    </Button>
+  );
 
   return (
     <Stack spacing={2.5} sx={{ p: { xs: 1.5, sm: 2 } }}>
@@ -206,11 +222,18 @@ export default function PesajesHistoryView({
           />
         </Box>
       </Paper>
+      {exportFeedback}
+      {!ready && <Box sx={{ display: 'flex', justifyContent: { xs: 'stretch', sm: 'flex-end' } }}>{exportButton}</Box>}
       {loading && <Alert severity="info" role="status" aria-label="Cargando historial de pesajes"><CircularProgress size={18} sx={{ mr: 1, verticalAlign: 'middle' }} /> Cargando historial de pesajes…</Alert>}
       {error && <Alert severity="error" action={<Button color="inherit" onClick={retry}>Reintentar</Button>}>{result.error}</Alert>}
       {ready && (
         <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
-          <Box sx={{ p: 2, pb: 1 }}><Typography variant="body2" color="text.secondary">{result.total} {result.total === 1 ? 'pesaje' : 'pesajes'}</Typography></Box>
+          <Box sx={{ p: 2, pb: 1 }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }} justifyContent="space-between">
+              <Typography variant="body2" color="text.secondary">{result.total} {result.total === 1 ? 'pesaje' : 'pesajes'}</Typography>
+              {exportButton}
+            </Stack>
+          </Box>
           {isNarrow ? (
             <Stack spacing={1} sx={{ p: 1.5 }}>
               {result.items.map((item) => (

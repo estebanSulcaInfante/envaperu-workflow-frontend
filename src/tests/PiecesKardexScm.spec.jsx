@@ -116,6 +116,72 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByText('M-001')).toBeVisible();
   });
 
+  it('descarga el historial usando sólo manga y fechas propios, y muestra éxito', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
+    inventoryApi.exportarKardexPiezasScm.mockResolvedValue({ blob: new Blob(['xlsx']), filename: 'pesajes.xlsx' });
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:pesajes');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const linkClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-EXPORT&pesajes_fecha_desde=2026-11-01&pesajes_fecha_hasta=2026-11-30&q=ignorar&ubicacion=Z1&pieza_id=PIEZA%3A4', { probe: true });
+    await screen.findByText('No hay pesajes visibles para esta consulta.');
+    expect(screen.getByText('Descargar Excel')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Descargar historial de pesajes en Excel' }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledWith(undefined, expect.objectContaining({
+      params: { tabla: 'pesajes', manga: 'M-EXPORT', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' },
+    })));
+    expect(screen.getByText('Excel descargado: historial de pesajes.')).toBeVisible();
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:pesajes');
+    expect(linkClick).toHaveBeenCalled();
+    createObjectURL.mockRestore();
+    revokeObjectURL.mockRestore();
+    linkClick.mockRestore();
+  });
+
+  it('bloquea la exportación del historial mientras se confirma manga o el rango es inválido', async () => {
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-EXPORT&pesajes_fecha_desde=2026-12-01&pesajes_fecha_hasta=2026-11-30');
+    expect(await screen.findByRole('alert', { name: 'Rango de fechas inválido' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Descargar historial de pesajes en Excel' })).toBeDisabled();
+    expect(inventoryApi.exportarKardexPiezasScm).not.toHaveBeenCalled();
+  });
+
+  it('deshabilita la exportación mientras el filtro de manga espera su debounce', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-EXPORT');
+    const mangaFilter = await screen.findByRole('textbox', { name: 'Filtrar por manga exacta' });
+    await screen.findByRole('button', { name: 'Descargar historial de pesajes en Excel' });
+    await userEvent.type(mangaFilter, 'X');
+    expect(screen.getByRole('button', { name: 'Descargar historial de pesajes en Excel' })).toBeDisabled();
+    expect(inventoryApi.exportarKardexPiezasScm).not.toHaveBeenCalled();
+  });
+
+  it('reintenta el historial con la solicitud original sin pieza', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
+    inventoryApi.exportarKardexPiezasScm
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ blob: new Blob(['xlsx']), filename: 'pesajes.xlsx' });
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-RETRY&pesajes_fecha_desde=2026-11-01&pesajes_fecha_hasta=2026-11-30');
+    await screen.findByText('No hay pesajes visibles para esta consulta.');
+    await userEvent.click(screen.getByRole('button', { name: 'Descargar historial de pesajes en Excel' }));
+    expect(await screen.findByRole('alert', { name: 'Error de exportación' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar exportación' }));
+    await waitFor(() => expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenCalledTimes(2));
+    expect(inventoryApi.exportarKardexPiezasScm).toHaveBeenLastCalledWith(undefined, expect.objectContaining({
+      params: { tabla: 'pesajes', manga: 'M-RETRY', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' },
+    }));
+  });
+
+  it('oculta un error de exportación al cambiar de pestaña para no mostrar feedback ajeno', async () => {
+    inventoryApi.listarPesajesInventarioScm.mockResolvedValue({ items: [], total: 0 });
+    inventoryApi.exportarKardexPiezasScm.mockRejectedValueOnce(new Error('offline'));
+    renderView('/almacen/kardex-piezas?vista=pesajes&manga=M-RETRY');
+    await screen.findByText('No hay pesajes visibles para esta consulta.');
+    await userEvent.click(screen.getByRole('button', { name: 'Descargar historial de pesajes en Excel' }));
+    expect(await screen.findByRole('alert', { name: 'Error de exportación' })).toBeVisible();
+    await userEvent.click(screen.getByRole('tab', { name: 'Movimientos de Kardex' }));
+    expect(screen.queryByRole('alert', { name: 'Error de exportación' })).not.toBeInTheDocument();
+  });
+
   it('hidrata el filtro exacto de manga desde URL, distingue cero de ausente y al quitarlo consulta todas', async () => {
     inventoryApi.listarPesajesInventarioScm
       .mockResolvedValueOnce({ items: [{

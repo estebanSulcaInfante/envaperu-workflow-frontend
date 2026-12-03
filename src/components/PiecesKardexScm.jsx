@@ -469,7 +469,7 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false, i
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1}>
               <Typography component="h2" variant="h6" fontWeight={850}>Detalle por manga</Typography>
               <Button variant="outlined" size="small" aria-label="Descargar inventario en Excel" disabled={exporting} startIcon={exporting ? <CircularProgress color="inherit" size={16} /> : <DownloadOutlinedIcon />} onClick={() => onExport?.({ tabla: 'inventario', q: query.trim(), zona: zoneFilter === 'TODAS' ? undefined : zoneFilter === PENDING_ZONE ? 'SIN_ZONA' : zoneFilter })}>
-                Descargar inventario
+                Descargar Excel
               </Button>
             </Stack>
           </Box>
@@ -645,7 +645,15 @@ function PiecesKardexWorkspace({ can }) {
   const [pesajesRefreshVersion, setPesajesRefreshVersion] = useState(0);
   const exportController = useRef(null);
   const tableController = useRef(null);
-  const exportRequest = useRef({ table: selectedTab, specificParams: {} });
+  const exportRequest = useRef({ table: selectedTab, contextKey: '', params: {}, pieceId: undefined });
+  const exportContextKey = JSON.stringify([
+    selectedTab,
+    selectedTab === 'pesajes'
+      ? [manga, pesajesDateFrom, pesajesDateTo]
+      : selectedTab === 'initial'
+        ? [searchParams.get('inventario_q') || '', searchParams.get('inventario_zona') || 'TODAS']
+        : [effectiveQuery, location, availability, pieceIdsKey, dateFrom, dateTo, sort],
+  ]);
   const mountedRef = useRef(true);
   const requestKey = JSON.stringify([criteria, page, cursor]);
   const currentTable = tableResult?.key === requestKey ? tableResult : null;
@@ -674,21 +682,27 @@ function PiecesKardexWorkspace({ can }) {
 
   const retrySummary = () => setSummaryRetryVersion((value) => value + 1);
 
-  const downloadExport = async (table = selectedTab, specificParams = {}) => {
-    exportRequest.current = { table, specificParams };
-    const exportParams = {
-      tabla: table === 'initial' ? 'inventario' : table === 'balances' ? 'saldos' : 'movimientos',
-      ...(table === 'balances' || table === 'movements' ? PIECES_QUERY : {}),
-      ...(table === 'balances' && availability !== 'TODOS' ? { disponibilidad: availability } : {}),
-      ...(table !== 'initial' && location !== 'TODAS' ? { ubicacion: location } : {}),
-      ...(table !== 'initial' && effectiveQuery ? { q: effectiveQuery } : {}),
-      ...(table === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
-      ...(table === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
-      ...(pieceIdsKey ? { pieza_id: pieceIdsKey } : {}),
-      ...(table !== 'initial' ? { ordenar: sort } : {}),
+  const downloadExport = async (table = selectedTab, specificParams = {}, frozenRequest = null) => {
+    const requestedTable = frozenRequest?.table || table;
+    const isKardexTable = requestedTable === 'balances' || requestedTable === 'movements';
+    const exportParams = frozenRequest?.params || {
+      tabla: requestedTable === 'initial' ? 'inventario' : requestedTable === 'balances' ? 'saldos' : requestedTable === 'movements' ? 'movimientos' : 'pesajes',
+      ...(isKardexTable ? PIECES_QUERY : {}),
+      ...(requestedTable === 'balances' && availability !== 'TODOS' ? { disponibilidad: availability } : {}),
+      ...(isKardexTable && location !== 'TODAS' ? { ubicacion: location } : {}),
+      ...(isKardexTable && effectiveQuery ? { q: effectiveQuery } : {}),
+      ...(requestedTable === 'movements' && dateFrom ? { fecha_desde: dateFrom } : {}),
+      ...(requestedTable === 'movements' && dateTo ? { fecha_hasta: dateTo } : {}),
+      ...(requestedTable === 'pesajes' && manga ? { manga } : {}),
+      ...(requestedTable === 'pesajes' && pesajesDateFrom ? { fecha_desde: pesajesDateFrom } : {}),
+      ...(requestedTable === 'pesajes' && pesajesDateTo ? { fecha_hasta: pesajesDateTo } : {}),
+      ...(isKardexTable && pieceIdsKey ? { pieza_id: pieceIdsKey } : {}),
+      ...(isKardexTable ? { ordenar: sort } : {}),
       ...specificParams,
     };
-    const exportLabel = table === 'initial' ? 'inventario por habitación' : table === 'movements' ? 'movimientos' : 'saldos';
+    const exportPieceId = frozenRequest ? frozenRequest.pieceId : (isKardexTable ? pieceIdsKey || undefined : undefined);
+    if (!frozenRequest) exportRequest.current = { table: requestedTable, contextKey: exportContextKey, params: exportParams, pieceId: exportPieceId };
+    const exportLabel = requestedTable === 'initial' ? 'inventario por habitación' : requestedTable === 'movements' ? 'movimientos' : requestedTable === 'pesajes' ? 'historial de pesajes' : 'saldos';
     exportController.current?.abort();
     const controller = new AbortController();
     exportController.current = controller;
@@ -696,7 +710,7 @@ function PiecesKardexWorkspace({ can }) {
     setExportError('');
     setExportNotice('');
     try {
-      const workbook = await exportarKardexPiezasScm(pieceIdsKey || undefined, { signal: controller.signal, params: exportParams });
+      const workbook = await exportarKardexPiezasScm(exportPieceId, { signal: controller.signal, params: exportParams });
       if (!mountedRef.current || controller.signal.aborted) return;
       const objectUrl = globalThis.URL?.createObjectURL?.(workbook.blob);
       if (!objectUrl) throw new Error('El navegador no pudo preparar el archivo Excel.');
@@ -942,7 +956,7 @@ function PiecesKardexWorkspace({ can }) {
       )}
     </Stack>
   );
-  const exportFeedback = (
+  const exportFeedback = exportRequest.current.table === selectedTab && exportRequest.current.contextKey === exportContextKey ? (
     <>
       {exportNotice && <Alert severity="success" onClose={() => setExportNotice('')}>{exportNotice}</Alert>}
       {exportState === 'loading' && (
@@ -955,7 +969,7 @@ function PiecesKardexWorkspace({ can }) {
           severity="error"
           aria-label="Error de exportación"
           action={
-            <Button color="inherit" onClick={() => downloadExport(exportRequest.current.table, exportRequest.current.specificParams)}>
+            <Button color="inherit" onClick={() => downloadExport(undefined, {}, exportRequest.current)}>
               Reintentar exportación
             </Button>
           }
@@ -964,7 +978,7 @@ function PiecesKardexWorkspace({ can }) {
         </Alert>
       )}
     </>
-  );
+  ) : null;
   const tabs = (
     <Tabs
       value={selectedTab}
@@ -1030,6 +1044,9 @@ function PiecesKardexWorkspace({ can }) {
               onDateChange={handlePesajesDateChange}
               dateFromKey="pesajes_fecha_desde"
               dateToKey="pesajes_fecha_hasta"
+              exporting={exportState === 'loading'}
+              onExport={() => downloadExport('pesajes')}
+              exportFeedback={exportFeedback}
             />
           ) : inventoryView ? (
             <Box sx={{ p: { xs: 1.5, sm: 2 } }}>

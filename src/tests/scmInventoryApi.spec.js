@@ -101,6 +101,21 @@ describe('explorador paginado del Kardex', () => {
     });
   });
 
+  it('envía filtros propios del historial al exportar pesajes', async () => {
+    getMock.mockResolvedValue({
+      data: new Blob(['xlsx']),
+      headers: { 'content-disposition': 'attachment; filename="pesajes.xlsx"' },
+    });
+
+    await exportarKardexPiezasScm(undefined, { params: { tabla: 'pesajes', manga: 'M-001', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' } });
+
+    expect(getMock).toHaveBeenLastCalledWith('/scm/v1/inventario/kardex-piezas/exportar', {
+      headers: { 'X-Actor-Id': '8' },
+      params: { tabla: 'pesajes', manga: 'M-001', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' },
+      responseType: 'blob',
+    });
+  });
+
   it('propaga AbortSignal para cancelar una descarga si cambia el actor', async () => {
     getMock.mockResolvedValue({ data: new Blob(['xlsx']), headers: {} });
     const signal = new AbortController().signal;
