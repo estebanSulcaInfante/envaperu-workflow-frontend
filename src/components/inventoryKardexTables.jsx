@@ -28,6 +28,64 @@ const identity = (value) => (String(value || '').trim() || 'Sin registro');
 const articleName = (item) => item?.articulo_nombre || item?.articulo?.nombre || 'Sin registro';
 const articleCode = (item) => item?.articulo_codigo || item?.articulo?.codigo || '—';
 const zonesItemLabel = (item) => item?.pieza_nombre || articleName(item);
+const registeredZoneNames = (item) => {
+  if (Array.isArray(item?.zonas_registradas)) {
+    return item.zonas_registradas
+      .map((zone) => typeof zone === 'string' ? zone.trim() : zone?.nombre || zone?.codigo || '')
+      .filter(Boolean);
+  }
+  return [];
+};
+const registeredZonesLabel = (item) => {
+  const names = registeredZoneNames(item);
+  if (item?.sin_zona_registrada) return [...names, 'Sin zona registrada'].join(' · ') || 'Sin zona registrada';
+  return names.join(' · ') || 'Sin zona registrada';
+};
+const kardexLocationLabel = (item) => {
+  const location = item?.ubicacion || {};
+  return [location.nombre || item?.ubicacion_nombre, location.codigo || item?.ubicacion_codigo]
+    .filter(Boolean)
+    .join(' · ') || 'No informada';
+};
+const inventoryDateLabel = (value) => (value
+  ? new Date(value).toLocaleDateString('es-PE', { timeZone: 'America/Lima' })
+  : '');
+const inventoryTypeLabels = {
+  CONTEO_C66: 'Conteo C66',
+  PESAJE_INVENTARIO: 'Pesaje de inventario',
+  REPESAJE_INVENTARIO: 'Repesaje de inventario',
+};
+const inventorySessionLabels = {
+  ABIERTA: 'Sesión abierta',
+  EN_REVISION: 'En revisión',
+  EN_CURSO: 'En curso',
+  APROBADA: 'Aprobada',
+  APROBADO: 'Aprobado',
+  CERRADA: 'Cerrada',
+};
+const inventoryEvidenceLabels = {
+  NO_HABIDA: 'No habida',
+  HABIDA: 'Habida',
+  REPESAJE: 'Repesaje',
+};
+const inventoryStatusLabel = (item) => {
+  const status = item?.ultimo_inventariado;
+  if (!status || typeof status !== 'object') return 'Sin inventario registrado';
+  const type = String(status.tipo || '').toUpperCase();
+  if (type === 'PRECARGA_HISTORICA') return 'Precarga histórica · sin fecha de conteo';
+  const evidence = inventoryEvidenceLabels[String(status.clase_evidencia || '').toUpperCase()];
+  const typeLabel = inventoryTypeLabels[type];
+  const session = inventorySessionLabels[String(status.estado_sesion || '').toUpperCase()];
+  const dateLabel = inventoryDateLabel(status.fecha);
+  const primaryLabel = evidence || typeLabel;
+  const details = [primaryLabel, session].filter(Boolean).join(' · ');
+  if (dateLabel && details) return `${dateLabel} · ${details}`;
+  if (details) return `${details} sin fecha de conteo`;
+  if (dateLabel) return `${dateLabel} · inventario registrado`;
+  return 'Sin inventario registrado';
+};
+const inventoryStatusHelp = 'Por manga: última evidencia de una manga de la pieza-color.';
+const inventoryStatusHeading = 'Último inventariado · por manga';
 const isWip = (item) => {
   const className = String(item?.clase || item?.articulo?.clase || '').toUpperCase();
   const id = item?.articulo_scm_id ?? item?.articulo_id ?? item?.articulo?.id;
@@ -116,6 +174,9 @@ export function BalanceGrid({
   locationLabel = 'Ubicación',
   showPieceMetadata = false,
   showLastMovementLink = false,
+  showRegisteredZones = false,
+  showKardexLocation = false,
+  showInventoryStatus = false,
   showZonesLink = false,
   zonesHrefForItem,
 }) {
@@ -170,9 +231,18 @@ export function BalanceGrid({
                       </>
                     )}
                     <Typography variant="body2" fontWeight={650} sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
-                      {locationLabel}: {location.nombre || item.ubicacion_nombre || '—'} ·{' '}
-                      {location.codigo || item.ubicacion_codigo || '—'}
+                      {locationLabel}: {showRegisteredZones ? registeredZonesLabel(item) : [location.nombre || item.ubicacion_nombre || '—', location.codigo || item.ubicacion_codigo || '—'].join(' · ')}
                     </Typography>
+                    {showKardexLocation && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+                        Ubicación en Kardex: {kardexLocationLabel(item)}
+                      </Typography>
+                    )}
+                    {showZonesLink && zonesHrefForItem?.(item) && (
+                      <MuiLink component={RouterLink} to={zonesHrefForItem(item)} aria-label={`Ver zonas de ${zonesItemLabel(item)} · ${item.color_nombre || articleCode(item)}`} sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
+                        Ver zonas
+                      </MuiLink>
+                    )}
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
                       Reservado: {reserved} {unit} · No disponible: {unavailable} {unit}
                     </Typography>
@@ -188,10 +258,10 @@ export function BalanceGrid({
                         Actualizado: {displayDate(item.updated_at)}
                       </Typography>
                     )}
-                    {showZonesLink && zonesHrefForItem?.(item) && (
-                      <MuiLink component={RouterLink} to={zonesHrefForItem(item)} aria-label={`Ver zonas de ${zonesItemLabel(item)} · ${item.color_nombre || articleCode(item)}`} sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
-                        Ver zonas
-                      </MuiLink>
+                    {showInventoryStatus && (
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }} aria-label={`${inventoryStatusHelp} ${inventoryStatusLabel(item)}`}>
+                        {inventoryStatusHeading}: {inventoryStatusLabel(item)}
+                      </Typography>
                     )}
                   </TableCell>
                   <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
@@ -252,11 +322,13 @@ export function BalanceGrid({
             {showPieceMetadata ? (
               <>
                 <TableCell align="right">{balanceLabel}</TableCell>
+                {showRegisteredZones && <TableCell>{locationLabel}</TableCell>}
+                {showRegisteredZones && showInventoryStatus && <TableCell title={inventoryStatusHelp}>{inventoryStatusHeading}</TableCell>}
                 <TableCell align="right">Libre</TableCell>
                 <TableCell align="right">Reservado</TableCell>
                 <TableCell align="right">No disponible</TableCell>
                 <TableCell>Clase</TableCell>
-                <TableCell>{locationLabel}</TableCell>
+                {!showRegisteredZones && <TableCell>{locationLabel}</TableCell>}
               </>
             ) : (
               <>
@@ -268,7 +340,8 @@ export function BalanceGrid({
                 <TableCell align="right">Libre</TableCell>
               </>
             )}
-            <TableCell>{showLastMovementLink ? 'Último movimiento' : 'Actualizado'}</TableCell>
+                <TableCell>{showLastMovementLink ? 'Último movimiento' : 'Actualizado'}</TableCell>
+                {showInventoryStatus && !showRegisteredZones && <TableCell>{inventoryStatusHeading}</TableCell>}
           </TableRow>
         </TableHead>
         <TableBody>
@@ -306,6 +379,28 @@ export function BalanceGrid({
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                       {item.cantidad_fisica ?? item.fisico ?? '0'} {unit}
                     </TableCell>
+                    {showRegisteredZones ? (
+                      <>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={650}>{registeredZonesLabel(item)}</Typography>
+                          {showKardexLocation && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Ubicación en Kardex: {kardexLocationLabel(item)}</Typography>}
+                          {showZonesLink && zonesHrefForItem?.(item) && (
+                            <MuiLink component={RouterLink} to={zonesHrefForItem(item)} aria-label={`Ver zonas de ${zonesItemLabel(item)} · ${item.color_nombre || articleCode(item)}`} sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
+                              Ver zonas
+                            </MuiLink>
+                          )}
+                        </TableCell>
+                        {showInventoryStatus && (
+                          <TableCell
+                            title={inventoryStatusHelp}
+                            aria-label={`${inventoryStatusHelp} ${inventoryStatusLabel(item)}`}
+                            sx={{ maxWidth: 210, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                          >
+                            {inventoryStatusLabel(item)}
+                          </TableCell>
+                        )}
+                      </>
+                    ) : null}
                     <TableCell align="right">
                       <Chip size="small" color={number(item.cantidad_libre ?? item.libre) > 0 ? 'success' : 'default'}
                         label={`${item.cantidad_libre ?? item.libre ?? '0'} ${unit}`} sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }} />
@@ -316,6 +411,7 @@ export function BalanceGrid({
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                       {item.cantidad_no_disponible ?? item.no_disponible ?? '0'} {unit}
                     </TableCell>
+                    {showRegisteredZones && <TableCell><Chip size="small" variant="outlined" label={String(article.clase || item.clase || '—').replaceAll('_', ' ')} /></TableCell>}
                   </>
                 ) : (
                   <>
@@ -323,8 +419,9 @@ export function BalanceGrid({
                       <Chip size="small" variant="outlined" label={String(article.clase || item.clase || '—').replaceAll('_', ' ')} />
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={650}>{location.nombre || item.ubicacion_nombre || '—'}</Typography>
-                      <Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography>
+                      <Typography variant="body2" fontWeight={650}>{showRegisteredZones ? registeredZonesLabel(item) : (location.nombre || item.ubicacion_nombre || '—')}</Typography>
+                      {showKardexLocation && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Ubicación en Kardex: {kardexLocationLabel(item)}</Typography>}
+                      {!showRegisteredZones && <Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography>}
                     </TableCell>
                     {[
                       item.cantidad_fisica ?? item.fisico,
@@ -341,29 +438,30 @@ export function BalanceGrid({
                     </TableCell>
                   </>
                 )}
-                {showPieceMetadata && (
+                {showPieceMetadata && !showRegisteredZones && (
                   <>
                     <TableCell><Chip size="small" variant="outlined" label={String(article.clase || item.clase || '—').replaceAll('_', ' ')} /></TableCell>
                     <TableCell>
-                      <Typography variant="body2" fontWeight={650}>{location.nombre || item.ubicacion_nombre || '—'}</Typography>
-                      <Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography>
+                      <Typography variant="body2" fontWeight={650}>{showRegisteredZones ? registeredZonesLabel(item) : (location.nombre || item.ubicacion_nombre || '—')}</Typography>
+                      {showKardexLocation && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Ubicación en Kardex: {kardexLocationLabel(item)}</Typography>}
+                      {!showRegisteredZones && <Typography variant="caption" color="text.secondary">{location.codigo || item.ubicacion_codigo || '—'}</Typography>}
                     </TableCell>
                   </>
                 )}
                 <TableCell sx={{ minWidth: showLastMovementLink ? 170 : undefined, whiteSpace: showLastMovementLink ? 'normal' : 'nowrap' }}>
                   {showLastMovementLink ? <LastMovementCell item={item} /> : displayDate(item.updated_at)}
-                  {showZonesLink && zonesHrefForItem?.(item) && (
-                    <MuiLink component={RouterLink} to={zonesHrefForItem(item)} aria-label={`Ver zonas de ${zonesItemLabel(item)} · ${item.color_nombre || articleCode(item)}`} sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
-                      Ver zonas
-                    </MuiLink>
-                  )}
                 </TableCell>
+                {showInventoryStatus && !showRegisteredZones && (
+                  <TableCell title={inventoryStatusHelp} aria-label={`${inventoryStatusHelp} ${inventoryStatusLabel(item)}`} sx={{ maxWidth: 210, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                    {inventoryStatusLabel(item)}
+                  </TableCell>
+                )}
               </TableRow>
             );
           })}
           {!busy && items.length === 0 && (
             <TableRow>
-                <TableCell colSpan={showPieceMetadata ? 10 : 9}>
+                <TableCell colSpan={(showPieceMetadata ? 10 : 9) + (showInventoryStatus ? 1 : 0)}>
                 <Alert severity="info">{emptyMessage}</Alert>
               </TableCell>
             </TableRow>

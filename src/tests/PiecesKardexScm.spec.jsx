@@ -245,6 +245,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(query).not.toHaveProperty('kardex', 'MATERIALES');
     expect(screen.getAllByText(/Stock registrado/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/12.50 KG/)).toBeVisible();
+    expect(screen.getByText('Ubicación en Kardex: Rack A1 · PZ-A1')).toBeVisible();
   });
 
   it('usa los totales paginados activos para las tarjetas de Saldos', async () => {
@@ -260,6 +261,90 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getAllByText('0.00 KG').length).toBeGreaterThan(0);
     expect(screen.getByText('19.00 KG')).toBeVisible();
     expect(screen.queryByText('12.50 KG')).not.toBeInTheDocument();
+  });
+
+  it('muestra todas las zonas registradas y el último inventariado sin inferir ubicación', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockResolvedValue({
+      ...balancePage([{
+        id: 'saldo-zonas',
+        articulo: { codigo: 'PZ-ZONAS', nombre: 'Pieza con zonas', clase: 'PIEZA_COLOR' },
+        cantidad_fisica: '4', cantidad_libre: '4', unidad: 'KG',
+        zonas_registradas: ['Producción norte', 'Producción sur'],
+        sin_zona_registrada: true,
+        ultimo_inventariado: { tipo: 'PRECARGA_HISTORICA', fecha: '2026-11-01T15:00:00Z' },
+      }, {
+        id: 'saldo-sin-zona',
+        articulo: { codigo: 'PZ-SIN-ZONA', nombre: 'Pieza sin zona', clase: 'PIEZA_COLOR' },
+        cantidad_fisica: '0', cantidad_libre: '0', unidad: 'KG',
+        zonas_registradas: [], sin_zona_registrada: true,
+        ultimo_inventariado: { tipo: 'CONTEO_C66', estado_sesion: 'EN_CURSO', clase_evidencia: 'NO_HABIDA' },
+      }]),
+      ubicaciones_kardex: ['PRODUCCION_KG'],
+    });
+    renderView();
+
+    expect(await screen.findByText('Ubicación en Kardex: PRODUCCION_KG')).toBeVisible();
+    expect(screen.getAllByText('Ubicación en Kardex: PRODUCCION_KG')).toHaveLength(1);
+    expect(screen.getAllByText('Zonas registradas').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Producción norte · Producción sur · Sin zona registrada/)).toBeVisible();
+    expect(screen.getByText('Sin zona registrada')).toBeVisible();
+    expect(screen.getByText('No habida · En curso sin fecha de conteo')).toBeVisible();
+    expect(screen.getByText('Precarga histórica · sin fecha de conteo')).toBeVisible();
+    const stockTable = screen.getByRole('table', { name: 'Stock registrado' });
+    const headers = within(stockTable).getAllByRole('columnheader').map((cell) => cell.textContent);
+    expect(headers.indexOf('Stock registrado')).toBeLessThan(headers.indexOf('Zonas registradas'));
+    expect(headers.indexOf('Zonas registradas')).toBeLessThan(headers.indexOf('Último inventariado · por manga'));
+    expect(headers.indexOf('Último inventariado · por manga')).toBeLessThan(headers.indexOf('Libre'));
+    const zoneCell = screen.getByText(/Producción norte · Producción sur · Sin zona registrada/).closest('td');
+    expect(within(zoneCell).getByRole('link', { name: /Ver zonas de/ })).toBeVisible();
+  });
+
+  it('explicita varias ubicaciones y conserva la identidad Kardex de cada fila', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockResolvedValue({
+      ...balancePage([{
+        id: 'saldo-zona-a', articulo: { codigo: 'PZ-A', nombre: 'Pieza A', clase: 'PIEZA_COLOR' },
+        ubicacion: { codigo: 'PRODUCCION_KG', nombre: 'Producción' },
+        zonas_registradas: ['Zona norte'], cantidad_fisica: '2', cantidad_libre: '2', unidad: 'KG',
+      }, {
+        id: 'saldo-zona-b', articulo: { codigo: 'PZ-B', nombre: 'Pieza B', clase: 'PIEZA_COLOR' },
+        ubicacion: { codigo: 'PRODUCCION_UN', nombre: 'Producción unidades' },
+        zonas_registradas: ['Zona sur'], cantidad_fisica: '3', cantidad_libre: '3', unidad: 'KG',
+      }]),
+      ubicaciones_kardex: ['PRODUCCION_KG', 'PRODUCCION_UN'],
+    });
+    renderView();
+
+    expect(await screen.findByText('Ubicación en Kardex: Varias ubicaciones en Kardex (PRODUCCION_KG · PRODUCCION_UN)')).toBeVisible();
+    expect(screen.getByText('Ubicación en Kardex: Producción · PRODUCCION_KG')).toBeVisible();
+    expect(screen.getByText('Ubicación en Kardex: Producción unidades · PRODUCCION_UN')).toBeVisible();
+  });
+
+  it('mantiene el código Kardex al paginar entre ubicaciones distintas', async () => {
+    inventoryApi.explorarSaldosInventarioScm.mockImplementation((params) => params.cursor
+      ? Promise.resolve({
+        ...balancePage([{
+          id: 'saldo-pagina-2', articulo: { codigo: 'PZ-B', nombre: 'Pieza B', clase: 'PIEZA_COLOR' },
+          ubicacion: { codigo: 'PRODUCCION_UN', nombre: 'Producción unidades' },
+          zonas_registradas: ['Zona sur'], cantidad_fisica: '3', cantidad_libre: '3', unidad: 'KG',
+        }]),
+        page: { total: 26, has_more: false, next_cursor: null, limit: 25 },
+        ubicaciones_kardex: ['PRODUCCION_KG', 'PRODUCCION_UN'],
+      })
+      : Promise.resolve({
+        ...balancePage([{
+          id: 'saldo-pagina-1', articulo: { codigo: 'PZ-A', nombre: 'Pieza A', clase: 'PIEZA_COLOR' },
+          ubicacion: { codigo: 'PRODUCCION_KG', nombre: 'Producción' },
+          zonas_registradas: ['Zona norte'], cantidad_fisica: '2', cantidad_libre: '2', unidad: 'KG',
+        }]),
+        page: { total: 26, has_more: true, next_cursor: 'pagina-2', limit: 25 },
+        ubicaciones_kardex: ['PRODUCCION_KG', 'PRODUCCION_UN'],
+      }));
+    renderView();
+
+    expect(await screen.findByText('Ubicación en Kardex: Producción · PRODUCCION_KG')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(await screen.findByText('Ubicación en Kardex: Producción unidades · PRODUCCION_UN')).toBeVisible();
+    expect(screen.queryByText('Ubicación en Kardex: Producción · PRODUCCION_KG')).not.toBeInTheDocument();
   });
 
   it('avisa en el buscador si falla el catálogo y lo recupera sin recargar la tabla', async () => {

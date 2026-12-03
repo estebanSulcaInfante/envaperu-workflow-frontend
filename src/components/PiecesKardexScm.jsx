@@ -510,6 +510,19 @@ const activeKardexTotals = (tab, payload) => {
   };
 };
 
+const contextLocationsFrom = (payload) => {
+  const source = payload?.ubicaciones_kardex;
+  if (!Array.isArray(source)) return [];
+  return source
+    .map((item) => typeof item === 'string' ? item.trim() : item?.nombre || item?.codigo || '')
+    .filter(Boolean);
+};
+
+const contextLabelFrom = (payload) => {
+  const values = contextLocationsFrom(payload);
+  return values.length > 1 ? `Varias ubicaciones en Kardex (${values.join(' · ')})` : values[0] || '';
+};
+
 const formatTotal = (value) => value === null
   ? '—'
   : `${value.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} KG`;
@@ -783,6 +796,8 @@ function PiecesKardexWorkspace({ can }) {
           items,
           meta: pageFrom(payload, items.length),
           totals: activeKardexTotals(activeTab, payload),
+          context: contextLabelFrom(payload),
+          contextLocations: contextLocationsFrom(payload),
           asOf: payload?.as_of || null,
           updatedAt: payload?.as_of || new Date().toISOString(),
         };
@@ -796,6 +811,8 @@ function PiecesKardexWorkspace({ can }) {
           tab: activeTab,
           version: refreshVersion,
           totals: null,
+          context: '',
+          contextLocations: [],
           asOf: null,
           error: mensajeErrorScm(cause, 'No se pudo cargar el Inventario de piezas y WIP.'),
         }));
@@ -808,8 +825,11 @@ function PiecesKardexWorkspace({ can }) {
   }, [activeTab, availability, cursor, dateFrom, dateRangeError, dateTo, effectiveQuery, inventoryView, location, pieceIdsKey, requestKey, refreshVersion, rowsPerPage, sort]);
 
   const templateRows = tableResult?.tab === activeTab ? tableResult.items || EMPTY_ROWS : EMPTY_ROWS;
+  const templateContextLocations = tableResult?.tab === activeTab ? tableResult.contextLocations || [] : [];
   const displayRows = busy ? templateRows : rows;
   const totals = busy ? null : currentTable?.totals || null;
+  const contextLabel = busy ? '' : currentTable?.context || '';
+  const contextLocations = busy ? templateContextLocations : currentTable?.contextLocations || [];
   const locationOptions = useMemo(() => {
     const values = new Map(
       (Array.isArray(summary.ubicaciones) ? summary.ubicaciones : [])
@@ -1034,6 +1054,17 @@ function PiecesKardexWorkspace({ can }) {
                     No se pudo cargar el catálogo de piezas. Puedes continuar con los resultados y sus totales; reintenta para seleccionar piezas exactas.
                   </Alert>
                 )}
+                {activeTab === 'balances' && (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    aria-label={contextLabel ? `Ubicación en Kardex ${contextLabel}` : undefined}
+                    aria-hidden={contextLabel ? undefined : true}
+                    sx={{ minHeight: '1.25rem', visibility: contextLabel && location === 'TODAS' ? 'visible' : 'hidden' }}
+                  >
+                    {contextLabel && location === 'TODAS' ? `Ubicación en Kardex: ${contextLabel}` : '\u00a0'}
+                  </Typography>
+                )}
                 <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ width: '100%' }}>
                   <Autocomplete
                     multiple
@@ -1235,7 +1266,10 @@ function PiecesKardexWorkspace({ can }) {
                       busy={Boolean(error)}
                       compact
                       ariaLabel="Stock registrado"
-                      locationLabel="Ubicación en Kardex"
+                      locationLabel="Zonas registradas"
+                      showRegisteredZones
+                      showKardexLocation={contextLocations.length !== 1}
+                      showInventoryStatus
                       showZonesLink
                       zonesHrefForItem={(item) => initialInventoryHref(item, stockReturnHref)}
                       balanceLabel="Stock registrado"

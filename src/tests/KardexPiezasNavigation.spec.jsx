@@ -48,6 +48,26 @@ describe('Inventario de piezas y WIP: registro y acceso', () => {
     renderAtNarrowViewport(<BalanceGrid items={[{ id: 1, articulo: { codigo: 'PZ-ASA-01', nombre: 'Asa' }, unidad: 'KG' }]} busy={false} compact />);
     expect(screen.getByText(/PZ-ASA-01/)).toBeVisible();
   });
+  it('muestra zonas registradas y último inventariado en móvil', () => {
+    renderAtNarrowViewport(<BalanceGrid
+      items={[{
+        id: 2,
+        articulo: { codigo: 'PZ-MOVIL', nombre: 'Pieza móvil' },
+        unidad: 'KG',
+        zonas_registradas: ['Zona norte', 'Zona sur'],
+        sin_zona_registrada: true,
+        ultimo_inventariado: { tipo: 'CONTEO_C66', estado_sesion: 'EN_REVISION', clase_evidencia: 'NO_HABIDA', fecha: '2026-12-01T15:00:00Z' },
+      }]}
+      busy={false}
+      compact
+      showPieceMetadata
+      showRegisteredZones
+      showInventoryStatus
+      locationLabel="Zonas registradas"
+    />);
+    expect(screen.getByText(/Zonas registradas: Zona norte · Zona sur · Sin zona registrada/)).toBeVisible();
+    expect(screen.getByText(/Último inventariado · por manga: .*No habida · En revisión/)).toBeVisible();
+  });
   it('mantiene tipo y fecha en la fila compacta de movimientos para tablet y móvil', () => {
     renderAtNarrowViewport(<MovementGrid items={[{ id: 2, created_at: '2026-11-30T15:00:00Z', tipo: 'RETIRO_ARMADO', articulo_codigo: 'WIP-01', articulo_nombre: 'Cuerpo WIP', ubicacion_codigo: 'PZ-A1', cantidad_delta: '-2', saldo_fisico_resultante: '8', unidad: 'KG' }]} busy={false} compact />);
     expect(screen.getByText('RETIRO ARMADO')).toBeVisible();
