@@ -101,6 +101,15 @@ describe('explorador paginado del Kardex', () => {
     });
   });
 
+  it.each(['saldos', 'movimientos', 'inventario', 'pesajes'])(
+    'identifica el libro de %s cuando el navegador no recibe el nombre del servidor',
+    async (tabla) => {
+      getMock.mockResolvedValue({ data: new Blob(['xlsx']), headers: {} });
+      const libro = await exportarKardexPiezasScm(null, { params: { tabla } });
+      expect(libro.filename).toBe(`kardex-piezas-wip-${tabla}.xlsx`);
+    },
+  );
+
   it('envía filtros propios del historial al exportar pesajes', async () => {
     getMock.mockResolvedValue({
       data: new Blob(['xlsx']),

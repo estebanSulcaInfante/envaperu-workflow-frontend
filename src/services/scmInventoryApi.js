@@ -46,9 +46,11 @@ export const exportarKardexPiezasScm = async (piezaId = null, options = {}) => {
   const disposition = response.headers?.['content-disposition'] || '';
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
   const quoted = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  const tabla = request.params?.tabla;
+  const defaultName = tabla ? `kardex-piezas-wip-${tabla}.xlsx` : 'kardex-piezas-wip.xlsx';
   return {
     blob: response.data,
-    filename: encoded ? decodeURIComponent(encoded) : (quoted || 'kardex-piezas-wip.xlsx'),
+    filename: encoded ? decodeURIComponent(encoded) : (quoted || defaultName),
   };
 };
 
