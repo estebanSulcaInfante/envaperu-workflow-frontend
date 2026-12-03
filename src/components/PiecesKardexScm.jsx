@@ -49,8 +49,8 @@ const PIECES_QUERY = { kardex: 'PIEZAS_WIP', unidad: 'KG' };
 const BALANCE_SORTS = [
   { value: 'CODIGO', label: 'Código A–Z' },
   { value: 'NOMBRE', label: 'Nombre A–Z' },
-  { value: 'FISICO_DESC', label: 'Mayor existencia' },
-  { value: 'LIBRE_DESC', label: 'Mayor saldo libre' },
+  { value: 'FISICO_DESC', label: 'Mayor stock registrado' },
+  { value: 'LIBRE_DESC', label: 'Mayor stock libre' },
   { value: 'ACTUALIZADO', label: 'Actualización reciente' },
 ];
 const MOVEMENT_SORTS = ['RECIENTES', 'ANTIGUOS'];
@@ -278,12 +278,38 @@ const itemSearchText = (item) => [
 const registeredKg = (item) => item?.neto_kardex_kg ?? item?.neto_kg;
 const observedKg = (item) => item?.neto_observado_kg;
 const originLabel = (item) => item?.origen_nombre || item?.origen || 'Conteo de mangas';
+const initialInventoryQuery = (item) => {
+  const pieceName = item?.pieza_nombre || item?.pieza || item?.articulo?.nombre || item?.articulo_nombre || '';
+  const color = item?.color_nombre || '';
+  const normalizedPiece = String(pieceName).toLocaleLowerCase('es');
+  const normalizedColor = String(color).trim().toLocaleLowerCase('es');
+  return [pieceName, normalizedColor && !normalizedPiece.includes(normalizedColor) ? color : null]
+    .filter(Boolean).join(' ');
+};
+const initialInventoryHref = (item, returnTo = '') => {
+  const value = initialInventoryQuery(item);
+  if (!value) return null;
+  const params = new URLSearchParams({ vista: 'inventario', inventario_q: value });
+  if (returnTo) params.set('inventario_return', returnTo);
+  return `/almacen/kardex-piezas?${params.toString()}`;
+};
+const safeStockReturn = (value) => {
+  const raw = String(value || '');
+  if (!raw.startsWith('/')) return '';
+  try {
+    const url = new URL(raw, 'http://local.invalid');
+    if (url.pathname !== '/almacen/kardex-piezas') return '';
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return '';
+  }
+};
 
-function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false }) {
+function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false, initialQuery = '', returnTo = '' }) {
   const [items, setItems] = useState([]);
   const [zones, setZones] = useState([]);
   const [pending, setPending] = useState([]);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [zoneFilter, setZoneFilter] = useState('TODAS');
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
@@ -353,10 +379,17 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false })
     historic: result.historic + row.historic,
     available: result.available + row.available,
   }), { count: 0, historic: 0, available: 0 }), [summaryByZone]);
+  const contextualQuery = initialQuery.trim() && query.trim() === initialQuery.trim();
+  const emptyQueryMessage = contextualQuery && zoneFilter === 'TODAS' && visibleItems.length === 0 && visiblePending.length === 0
+    ? `Sin zona física registrada para «${query.trim()}».`
+    : 'No hay mangas que coincidan con los filtros.';
 
   const viewHeading = (
     <Box>
-      <Typography component="h2" variant="h5" fontWeight={850}>Inventario por habitación</Typography>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }} justifyContent="space-between">
+        <Typography component="h2" variant="h5" fontWeight={850}>Inventario por habitación</Typography>
+        {returnTo && <Button component={RouterLink} to={returnTo} size="small" variant="outlined">Volver a Stock</Button>}
+      </Stack>
       <Typography variant="body2" color="text.secondary">Integra las mangas del conteo y la precarga histórica. La habitación ayuda a localizarlas y no crea un saldo separado.</Typography>
     </Box>
   );
@@ -393,8 +426,8 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false })
             sx={{ flex: 2 }}
           />
           <FormControl size="small" sx={{ minWidth: { md: 280 } }}>
-            <InputLabel id="initial-zone-label">Zona de referencia</InputLabel>
-            <Select labelId="initial-zone-label" label="Zona de referencia" value={zoneFilter} onChange={(event) => setZoneFilter(event.target.value)}>
+            <InputLabel id="initial-zone-label">Zona física</InputLabel>
+            <Select labelId="initial-zone-label" label="Zona física" value={zoneFilter} onChange={(event) => setZoneFilter(event.target.value)}>
               <MenuItem value="TODAS">Todas las zonas</MenuItem>
               <MenuItem value={PENDING_ZONE}>Zona por confirmar</MenuItem>
               {zonesWithPending.map((zone) => <MenuItem key={zone.codigo} value={zone.codigo}>{zone.nombre}</MenuItem>)}
@@ -416,7 +449,7 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false })
             <TableHead><TableRow><TableCell sx={{ ...summaryCellSx, width: { xs: '43%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Zona</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '13%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Mangas</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Neto registrado kg</TableCell><TableCell align="right" sx={{ ...summaryCellSx, width: { xs: '22%', sm: 'auto' }, whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>Disponible kg</TableCell></TableRow></TableHead>
             <TableBody>
               {summaryByZone.map((row) => <TableRow key={row.key}><TableCell sx={{ ...summaryCellSx, overflowWrap: 'anywhere' }}>{row.label}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{row.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKgNumber(row.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, whiteSpace: 'nowrap' }}>{formatKgNumber(row.available)}</TableCell></TableRow>)}
-              {summaryByZone.length === 0 && <TableRow><TableCell colSpan={4}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
+              {summaryByZone.length === 0 && <TableRow><TableCell colSpan={4}><Typography color="text.secondary">{emptyQueryMessage}</Typography></TableCell></TableRow>}
             </TableBody>
             <TableFooter><TableRow><TableCell sx={{ ...summaryCellSx, fontWeight: 850 }}>Total</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{totals.count}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKgNumber(totals.historic)}</TableCell><TableCell align="right" sx={{ ...summaryCellSx, fontWeight: 850, whiteSpace: 'nowrap' }}>{formatKgNumber(totals.available)}</TableCell></TableRow></TableFooter>
           </Table>
@@ -425,7 +458,7 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false })
       {visiblePending.length > 0 && (
         <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
           <Box sx={{ p: 2, pb: 1 }}><Typography component="h2" variant="h6" fontWeight={850}>Piezas informadas sin pesaje</Typography><Typography variant="body2" color="text.secondary">No cuentan como manga ni como kilos hasta que exista un pesaje.</Typography></Box>
-          <TableContainer><Table size="small" aria-label="Piezas informadas sin pesaje"><TableHead><TableRow><TableCell>Pieza</TableCell><TableCell>OF / OT</TableCell><TableCell>Zona</TableCell></TableRow></TableHead><TableBody>{visiblePending.map((item, index) => <TableRow key={`${item.pieza}-${item.of}-${item.ot}-${index}`}><TableCell>{item.pieza || 'Sin pieza'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{initialZoneLabel(item)}</TableCell></TableRow>)}</TableBody></Table></TableContainer>
+          <TableContainer><Table size="small" aria-label="Piezas informadas sin pesaje"><TableHead><TableRow><TableCell>Pieza</TableCell><TableCell>OF / OT</TableCell><TableCell>Zona física registrada</TableCell></TableRow></TableHead><TableBody>{visiblePending.map((item, index) => <TableRow key={`${item.pieza}-${item.of}-${item.ot}-${index}`}><TableCell>{item.pieza || 'Sin pieza'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{initialZoneLabel(item)}</TableCell></TableRow>)}</TableBody></Table></TableContainer>
         </Paper>
       )}
       <Paper variant="outlined" sx={{ overflow: 'hidden', borderRadius: 3 }}>
@@ -439,10 +472,10 @@ function InitialInventoryView({ reloadSignal = 0, onExport, exporting = false })
           </Box>
         <TableContainer sx={{ maxWidth: '100%', overflowX: 'auto' }}>
           <Table size="small" aria-label="Detalle por manga" sx={{ minWidth: 1120 }}>
-            <TableHead><TableRow><TableCell>Manga</TableCell><TableCell>OF / OT</TableCell><TableCell>Pieza / color</TableCell><TableCell>Fecha de pesaje</TableCell><TableCell>Neto registrado kg</TableCell><TableCell>Neto de repesaje kg</TableCell><TableCell>Disponible kg</TableCell><TableCell>Estado</TableCell><TableCell>Custodia</TableCell><TableCell>Zona de referencia</TableCell><TableCell>Procedencia</TableCell></TableRow></TableHead>
+            <TableHead><TableRow><TableCell>Manga</TableCell><TableCell>OF / OT</TableCell><TableCell>Pieza / color</TableCell><TableCell>Fecha de pesaje</TableCell><TableCell>Neto registrado kg</TableCell><TableCell>Neto de repesaje kg</TableCell><TableCell>Disponible kg</TableCell><TableCell>Estado</TableCell><TableCell>Custodia</TableCell><TableCell>Zona física registrada</TableCell><TableCell>Procedencia</TableCell></TableRow></TableHead>
             <TableBody>
               {visibleItems.map((item, index) => <TableRow key={`${item.manga || 'manga'}-${index}`}><TableCell sx={{ fontWeight: 750 }}>{item.manga || 'Sin ID'}</TableCell><TableCell>{[item.of, item.ot].filter(Boolean).join(' / ') || 'Sin orden'}</TableCell><TableCell>{[item.pieza, item.color].filter(Boolean).join(' · ') || 'Sin pieza/color'}</TableCell><TableCell>{formatDate(item.fecha_pesaje)}</TableCell><TableCell>{formatKgMaybe(registeredKg(item))}</TableCell><TableCell>{formatRepesaje(observedKg(item))}</TableCell><TableCell>{formatKg(item.disponible_kg)}</TableCell><TableCell><Chip size="small" label={statusLabel(item)} /></TableCell><TableCell><Chip size="small" label={custodyLabel(item)} color={isAvailableCustody(item) ? 'success' : 'default'} /></TableCell><TableCell>{initialZoneLabel(item)}</TableCell><TableCell>{originLabel(item)}</TableCell></TableRow>)}
-              {visibleItems.length === 0 && <TableRow><TableCell colSpan={11}><Typography color="text.secondary">No hay mangas que coincidan con los filtros.</Typography></TableCell></TableRow>}
+              {visibleItems.length === 0 && <TableRow><TableCell colSpan={11}><Typography color="text.secondary">{emptyQueryMessage}</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>
@@ -551,6 +584,13 @@ function PiecesKardexWorkspace({ can }) {
   const effectiveQuery = debouncedQuery.trim();
   const pieceIdsKey = pieceIdsParam(pieceIds);
   const urlKey = searchParams.toString();
+  const stockReturnHref = useMemo(() => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('vista');
+    params.delete('inventario_q');
+    params.delete('inventario_return');
+    return `/almacen/kardex-piezas${params.toString() ? `?${params.toString()}` : ''}`;
+  }, [searchParams]);
   const inventoryView = ['inventario', 'inventario-inicial'].includes(searchParams.get('vista'));
   const selectedTab = inventoryView ? 'initial' : activeTab;
   const [draft, setDraft] = useState(null);
@@ -801,6 +841,8 @@ function PiecesKardexWorkspace({ can }) {
     }
     changeFilters({
       vista: null,
+      inventario_q: null,
+      inventario_return: null,
       tab,
       ordenar: null,
     }, false);
@@ -896,7 +938,7 @@ function PiecesKardexWorkspace({ can }) {
         id="pieces-kardex-tab-balances"
         aria-controls="pieces-kardex-panel-balances"
         value="balances"
-        label="Saldos"
+        label="Stock"
       />
       <Tab
         id="pieces-kardex-tab-movements"
@@ -937,6 +979,8 @@ function PiecesKardexWorkspace({ can }) {
               <InitialInventoryView
                 reloadSignal={initialRefreshVersion}
                 exporting={exportState === 'loading'}
+                initialQuery={searchParams.get('inventario_q') || ''}
+                returnTo={safeStockReturn(searchParams.get('inventario_return'))}
                 onExport={(params) => downloadExport('initial', params)}
               />
             </Box>
@@ -1065,11 +1109,11 @@ function PiecesKardexWorkspace({ can }) {
                     )}
                   />
                   <FormControl size="small" sx={{ minWidth: { lg: 220 } }}>
-                    <InputLabel id="pieces-location-label">Ubicación</InputLabel>
+                    <InputLabel id="pieces-location-label">Ubicación en Kardex</InputLabel>
                     <Select
                       labelId="pieces-location-label"
                       id="pieces-location"
-                      label="Ubicación"
+                      label="Ubicación en Kardex"
                       value={location}
                       onChange={(event) => changeFilters({ ubicacion: event.target.value })}
                     >
@@ -1092,9 +1136,9 @@ function PiecesKardexWorkspace({ can }) {
                         value={availability}
                         onChange={(event) => changeFilters({ disponibilidad: event.target.value })}
                       >
-                        <MenuItem value="TODOS">Todos los saldos</MenuItem>
-                        <MenuItem value="CON_EXISTENCIA">Con existencia</MenuItem>
-                        <MenuItem value="LIBRE">Con saldo libre</MenuItem>
+                        <MenuItem value="TODOS">Todo el stock</MenuItem>
+                        <MenuItem value="CON_EXISTENCIA">Con stock</MenuItem>
+                        <MenuItem value="LIBRE">Con stock libre</MenuItem>
                         <MenuItem value="RESERVADO">Con reserva</MenuItem>
                         <MenuItem value="NO_DISPONIBLE">No disponible</MenuItem>
                       </Select>
@@ -1184,20 +1228,23 @@ function PiecesKardexWorkspace({ can }) {
               <Box sx={{ position: 'relative' }}>
                 <Box sx={{ visibility: busy ? 'hidden' : 'visible' }} aria-hidden={busy || undefined}>
                   {activeTab === 'movements' ? (
-                    <MovementGrid items={displayRows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" showPieceMetadata />
+                    <MovementGrid items={displayRows} busy={Boolean(error)} compact ariaLabel="Movimientos de Kardex" locationLabel="Ubicación en Kardex" showPieceMetadata />
                   ) : (
                     <BalanceGrid
                       items={displayRows}
                       busy={Boolean(error)}
                       compact
                       ariaLabel="Stock registrado"
+                      locationLabel="Ubicación en Kardex"
+                      showZonesLink
+                      zonesHrefForItem={(item) => initialInventoryHref(item, stockReturnHref)}
                       balanceLabel="Stock registrado"
                       showPieceMetadata
                       showLastMovementLink
                       emptyMessage={
                         effectiveQuery || location !== 'TODAS' || availability !== 'TODOS'
-                          ? 'No hay saldos de piezas y WIP que coincidan con los filtros.'
-                          : 'No hay saldos de piezas y WIP en el alcance activo.'
+                          ? 'No hay stock de piezas y WIP que coincida con los filtros.'
+                          : 'No hay stock de piezas y WIP en el alcance activo.'
                       }
                     />
                   )}

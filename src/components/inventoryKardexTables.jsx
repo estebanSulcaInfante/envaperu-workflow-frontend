@@ -27,6 +27,7 @@ const COLOR_HEX = /^#[\da-f]{3}(?:[\da-f]{3})?$/i;
 const identity = (value) => (String(value || '').trim() || 'Sin registro');
 const articleName = (item) => item?.articulo_nombre || item?.articulo?.nombre || 'Sin registro';
 const articleCode = (item) => item?.articulo_codigo || item?.articulo?.codigo || '—';
+const zonesItemLabel = (item) => item?.pieza_nombre || articleName(item);
 const isWip = (item) => {
   const className = String(item?.clase || item?.articulo?.clase || '').toUpperCase();
   const id = item?.articulo_scm_id ?? item?.articulo_id ?? item?.articulo?.id;
@@ -112,8 +113,11 @@ export function BalanceGrid({
   balanceLabel = 'Físico',
   compact = false,
   ariaLabel = 'Saldos del Kardex',
+  locationLabel = 'Ubicación',
   showPieceMetadata = false,
   showLastMovementLink = false,
+  showZonesLink = false,
+  zonesHrefForItem,
 }) {
   const narrowViewport = useMediaQuery('(max-width:899px)');
   const compactLayout = compact && narrowViewport;
@@ -123,7 +127,7 @@ export function BalanceGrid({
         <Table size="small" aria-label={ariaLabel} sx={compactTable}>
           <TableHead>
             <TableRow>
-              <TableCell>Pieza / WIP y ubicación</TableCell>
+              <TableCell>Pieza / WIP y {locationLabel}</TableCell>
               <TableCell align="right">{balanceLabel}</TableCell>
               <TableCell align="right">Libre</TableCell>
             </TableRow>
@@ -166,7 +170,7 @@ export function BalanceGrid({
                       </>
                     )}
                     <Typography variant="body2" fontWeight={650} sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
-                      {location.nombre || item.ubicacion_nombre || '—'} ·{' '}
+                      {locationLabel}: {location.nombre || item.ubicacion_nombre || '—'} ·{' '}
                       {location.codigo || item.ubicacion_codigo || '—'}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
@@ -183,6 +187,11 @@ export function BalanceGrid({
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                         Actualizado: {displayDate(item.updated_at)}
                       </Typography>
+                    )}
+                    {showZonesLink && zonesHrefForItem?.(item) && (
+                      <MuiLink component={RouterLink} to={zonesHrefForItem(item)} aria-label={`Ver zonas de ${zonesItemLabel(item)} · ${item.color_nombre || articleCode(item)}`} sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
+                        Ver zonas
+                      </MuiLink>
                     )}
                   </TableCell>
                   <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
@@ -247,12 +256,12 @@ export function BalanceGrid({
                 <TableCell align="right">Reservado</TableCell>
                 <TableCell align="right">No disponible</TableCell>
                 <TableCell>Clase</TableCell>
-                <TableCell>Ubicación</TableCell>
+                <TableCell>{locationLabel}</TableCell>
               </>
             ) : (
               <>
                 <TableCell>Clase</TableCell>
-                <TableCell>Ubicación</TableCell>
+                <TableCell>{locationLabel}</TableCell>
                 <TableCell align="right">{balanceLabel}</TableCell>
                 <TableCell align="right">Reservado</TableCell>
                 <TableCell align="right">No disponible</TableCell>
@@ -343,6 +352,11 @@ export function BalanceGrid({
                 )}
                 <TableCell sx={{ minWidth: showLastMovementLink ? 170 : undefined, whiteSpace: showLastMovementLink ? 'normal' : 'nowrap' }}>
                   {showLastMovementLink ? <LastMovementCell item={item} /> : displayDate(item.updated_at)}
+                  {showZonesLink && zonesHrefForItem?.(item) && (
+                    <MuiLink component={RouterLink} to={zonesHrefForItem(item)} aria-label={`Ver zonas de ${zonesItemLabel(item)} · ${item.color_nombre || articleCode(item)}`} sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
+                      Ver zonas
+                    </MuiLink>
+                  )}
                 </TableCell>
               </TableRow>
             );
@@ -366,6 +380,7 @@ export function MovementGrid({
   emptyMessage = 'No hay movimientos que coincidan con los filtros.',
   compact = false,
   ariaLabel = 'Movimientos del Kardex',
+  locationLabel = 'Ubicación',
   showPieceMetadata = false,
 }) {
   const narrowViewport = useMediaQuery('(max-width:899px)');
@@ -420,7 +435,7 @@ export function MovementGrid({
                       color="text.secondary"
                       sx={{ display: 'block', overflowWrap: 'anywhere' }}
                     >
-                      {showPieceMetadata ? 'Ubicación' : `Código: ${item.articulo_codigo || '—'} · Ubicación`}: {item.ubicacion_codigo || '—'}
+                      {showPieceMetadata ? locationLabel : `Código: ${item.articulo_codigo || '—'} · ${locationLabel}`}: {item.ubicacion_codigo || '—'}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -480,13 +495,13 @@ export function MovementGrid({
               <>
                 <TableCell>Código</TableCell>
                 <TableCell>Artículo</TableCell>
-                <TableCell>Ubicación</TableCell>
+                <TableCell>{locationLabel}</TableCell>
                 <TableCell>Tipo</TableCell>
                 <TableCell align="right">Variación</TableCell>
                 <TableCell align="right">Saldo resultante</TableCell>
               </>
             )}
-            {showPieceMetadata && <><TableCell>Ubicación</TableCell><TableCell>Tipo</TableCell></>}
+            {showPieceMetadata && <><TableCell>{locationLabel}</TableCell><TableCell>Tipo</TableCell></>}
             <TableCell>Motivo</TableCell>
           </TableRow>
         </TableHead>

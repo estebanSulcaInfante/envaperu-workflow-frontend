@@ -83,18 +83,32 @@ describe('Kardex especializado de piezas y WIP', () => {
     renderView();
 
     const tablist = await screen.findByRole('tablist');
-    expect(screen.getByRole('tab', { name: 'Saldos' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Stock' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Movimientos de Kardex' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Inventario por habitación' })).toBeVisible();
 
     await userEvent.click(screen.getByRole('tab', { name: 'Movimientos de Kardex' }));
     expect(screen.getByRole('tablist')).toBe(tablist);
-    expect(screen.getByRole('tab', { name: 'Saldos' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Stock' })).toBeVisible();
     expect(screen.getByRole('tab', { name: 'Movimientos de Kardex' })).toBeVisible();
 
     await userEvent.click(screen.getByRole('tab', { name: 'Inventario por habitación' }));
     expect(screen.getByRole('tablist')).toBe(tablist);
     expect(screen.getByRole('tab', { name: 'Inventario por habitación' })).toBeVisible();
+  });
+
+  it('presenta Stock y Ubicación en Kardex sin cambiar contrato de navegación', async () => {
+    renderView('/', { probe: true });
+    const stockTab = await screen.findByRole('tab', { name: 'Stock' });
+    expect(stockTab).toHaveAttribute('id', 'pieces-kardex-tab-balances');
+    expect(screen.getByRole('combobox', { name: 'Ubicación en Kardex' })).toBeVisible();
+    expect(screen.getAllByText('Ubicación en Kardex').length).toBeGreaterThan(1);
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Movimientos de Kardex' }));
+    expect(screen.getByTestId('location-search')).toHaveTextContent('tab=movements');
+    expect(screen.getAllByText('Ubicación en Kardex').length).toBeGreaterThan(1);
+    await userEvent.click(screen.getByRole('tab', { name: 'Stock' }));
+    expect(screen.getByTestId('location-search')).toHaveTextContent('tab=balances');
   });
 
   it('carga el inventario inicial sólo al abrir el permalink, filtra por zona y separa histórico de disponible', async () => {
@@ -131,7 +145,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByText('Tapa')).toBeVisible();
     expect(screen.getByText('Producción')).toBeVisible();
 
-    await userEvent.click(screen.getByRole('combobox', { name: 'Zona de referencia' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Zona física' }));
     await userEvent.click(screen.getByRole('option', { name: 'Almacén de piezas general' }));
     expect(screen.getByText('M-001')).toBeVisible();
     expect(screen.queryByText('M-002')).not.toBeInTheDocument();
@@ -141,7 +155,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     renderView('/almacen/kardex-piezas?vista=inventario-inicial');
 
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    expect(screen.getByRole('tab', { name: /Saldos/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Stock/i })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Movimientos de Kardex/i })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Inventario por habitación/i })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/Integra las mangas del conteo y la precarga histórica/i)).toBeVisible();
@@ -163,7 +177,7 @@ describe('Kardex especializado de piezas y WIP', () => {
   it('conecta cada pestaña con su panel mediante ARIA', async () => {
     renderView();
 
-    const balancesTab = await screen.findByRole('tab', { name: /Saldos/i });
+    const balancesTab = await screen.findByRole('tab', { name: /Stock/i });
     const balancesPanel = screen.getByRole('tabpanel');
     expect(balancesTab).toHaveAttribute('aria-controls', balancesPanel.id);
     expect(balancesPanel).toHaveAttribute('aria-labelledby', balancesTab.id);
@@ -177,7 +191,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     renderView('/almacen/kardex-piezas?vista=inventario-inicial');
 
     expect(await screen.findByText(/No se pudo cargar el inventario/i)).toBeVisible();
-    expect(screen.getByRole('tab', { name: /Saldos/i })).toBeVisible();
+    expect(screen.getByRole('tab', { name: /Stock/i })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Movimientos de Kardex/i })).toBeVisible();
     expect(screen.getByRole('tab', { name: /Inventario por habitación/i })).toHaveAttribute('aria-selected', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
@@ -217,7 +231,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     renderView();
 
     expect(await screen.findByRole('heading', { name: 'Inventario de piezas y WIP' })).toBeVisible();
-    expect(screen.getByRole('tab', { name: /Saldos/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /Stock/i })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText(/PZ-ASA-01/)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Conteo C66' })).toHaveAttribute('href', '/almacen/inventario-c66');
     expect(screen.getByRole('link', { name: 'Revisión de faltantes' })).toHaveAttribute('href', '/almacen/revision-faltantes');
@@ -332,8 +346,8 @@ describe('Kardex especializado de piezas y WIP', () => {
     const search = await screen.findByLabelText('Buscar pieza o WIP');
     expect(search).toHaveValue('asa');
     expect(search).toHaveAttribute('placeholder', 'Código, nombre o ubicación');
-    expect(screen.getByRole('combobox', { name: 'Ubicación' })).toHaveTextContent('PZ-A1');
-    expect(screen.getByRole('combobox', { name: 'Disponibilidad' })).toHaveTextContent('Con saldo libre');
+    expect(screen.getByRole('combobox', { name: 'Ubicación en Kardex' })).toHaveTextContent('PZ-A1');
+    expect(screen.getByRole('combobox', { name: 'Disponibilidad' })).toHaveTextContent('Con stock libre');
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
       expect.objectContaining({ q: 'asa', ubicacion: 'PZ-A1', disponibilidad: 'LIBRE', ordenar: 'LIBRE_DESC', limite: 50 }),
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -468,7 +482,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(await screen.findByText(/No se pudo cargar el Inventario/i)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: /Reintentar/i }));
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText(/No hay saldos de piezas y WIP/i)).toBeVisible();
+    expect(await screen.findByText(/No hay stock de piezas y WIP/i)).toBeVisible();
   });
 
   it('conserva la última respuesta al fallar Actualizar para la misma consulta y la marca desactualizada', async () => {
@@ -536,7 +550,7 @@ describe('Kardex especializado de piezas y WIP', () => {
       },
     ]));
 
-    renderView('/almacen/kardex-piezas?q=previo&fecha_desde=2026-11-01&limite=50');
+    renderView('/almacen/kardex-piezas?q=previo&ubicacion=PZ-A1&fecha_desde=2026-11-01&limite=50');
 
     const movementLink = await screen.findByRole('link', { name: /Último movimiento.*Asa/i });
     expect(movementLink).toHaveAttribute('href', expect.stringContaining('tab=movements&pieza_label=Pieza%3A+Asa&pieza_id=2'));
@@ -545,6 +559,24 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(screen.getByText('Sin movimientos')).toBeVisible();
     expect(within(screen.getByRole('table', { name: 'Stock registrado' })).queryByText('Actualizado')).not.toBeInTheDocument();
     expect(screen.queryByText('01/11/2026')).not.toBeInTheDocument();
+    const zonesLink = screen.getAllByRole('link', { name: /Ver zonas de/ })
+      .find((link) => link.getAttribute('href')?.includes('inventario_q=Asa'));
+    expect(zonesLink).toHaveAccessibleName(/Ver zonas de Asa · Azul/);
+    expect(zonesLink).toHaveAttribute('href', expect.stringContaining('vista=inventario'));
+    expect(zonesLink).toHaveAttribute('href', expect.stringContaining('inventario_q=Asa+Azul'));
+    expect(inventoryApi.obtenerInventarioPiezasScm).not.toHaveBeenCalled();
+    await userEvent.click(zonesLink);
+    expect(await screen.findByLabelText('Buscar manga, pieza u orden')).toHaveValue('Asa Azul');
+    expect(await screen.findAllByText('Sin zona física registrada para «Asa Azul».')).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('Buscar manga, pieza u orden'), { target: { value: 'otra búsqueda' } });
+    expect(await screen.findAllByText('No hay mangas que coincidan con los filtros.')).toHaveLength(2);
+    const backLink = screen.getByRole('link', { name: 'Volver a Stock' });
+    expect(backLink).toHaveAttribute('href', expect.stringContaining('/almacen/kardex-piezas'));
+    expect(backLink).not.toHaveAttribute('href', expect.stringContaining('evil'));
+    await userEvent.click(backLink);
+    expect(await screen.findByLabelText('Buscar pieza o WIP')).toHaveValue('previo');
+    expect(screen.getByRole('combobox', { name: 'Ubicación en Kardex' })).toHaveTextContent('PZ-A1');
+    expect(inventoryApi.obtenerInventarioPiezasScm).toHaveBeenCalledTimes(1);
   });
 
   it('construye el filtro canónico WIP desde articulo_scm_id y conserva respaldo ARTICULO', async () => {
@@ -699,7 +731,7 @@ describe('Kardex especializado de piezas y WIP', () => {
   it('mantiene Saldos intactos al cambiar desde Movimientos con fechas', async () => {
     renderView('/almacen/kardex-piezas?tab=movements&fecha_desde=2026-11-01&fecha_hasta=2026-11-30');
     await screen.findByLabelText('Desde');
-    await userEvent.click(screen.getByRole('tab', { name: /^Saldos/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Stock/ }));
     expect(screen.queryByRole('textbox', { name: 'Desde' })).not.toBeInTheDocument();
     await waitFor(() => expect(inventoryApi.explorarSaldosInventarioScm).toHaveBeenCalledWith(
       expect.not.objectContaining({ fecha_desde: expect.anything(), fecha_hasta: expect.anything() }),
@@ -717,7 +749,7 @@ describe('Kardex especializado de piezas y WIP', () => {
     expect(await screen.findByText('M-Z1')).toBeVisible();
     expect(screen.getByText('Inventariada')).toBeVisible();
     expect(screen.getByText('Salida a Armado')).toBeVisible();
-    await userEvent.click(screen.getByRole('combobox', { name: 'Zona de referencia' }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Zona física' }));
     await userEvent.click(screen.getByRole('option', { name: 'Tercer piso' }));
     expect(screen.queryByText('M-Z1')).not.toBeInTheDocument();
     expect(screen.getByText('M-Z2')).toBeVisible();
