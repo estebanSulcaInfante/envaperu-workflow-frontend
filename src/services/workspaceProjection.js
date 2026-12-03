@@ -23,7 +23,8 @@ export const GENERIC_WORKSPACE_EXPERIENCE = Object.freeze({
 export const WORKSPACE_FEATURE_KEY_ALIASES = Object.freeze({
   'warehouse.reservationInbox': 'materials.internalSupply',
   'control.productionProgress': 'production.fabrication',
-  'control.inventory': 'warehouse.kardex',
+  'control.inventory': 'warehouse.kardexPieces',
+  'warehouse.kardex': 'warehouse.kardexPieces',
 });
 
 export const normalizeWorkspaceFeatureKey = (featureKey) => (
@@ -153,7 +154,10 @@ export function buildActorWorkspace({
         // Un area con hub conserva su portada organizadora. Las preferencias
         // ordenan sus funciones, pero no deben convertir el acceso general en
         // un enlace directo a un catalogo arbitrario.
-        path: area.childMode === 'hub' ? area.path : areaFeatures[0].path,
+        path: area.childMode === 'hub'
+          ? area.path
+          : (areaFeatures.find((item) => featureIsExecutable(item, runtimeFlags))?.path
+            || areaFeatures[0].path),
         features: areaFeatures,
       };
     })

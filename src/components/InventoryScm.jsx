@@ -31,6 +31,7 @@ import {
   obtenerAlcanceAlmacenScm,
   obtenerResumenInventarioScm,
 } from '../services/scmWarehouseOperationsApi';
+import { BalanceGrid, MovementGrid } from './inventoryKardexTables';
 
 const initialForm = {
   articulo_scm_id: '',
@@ -79,139 +80,6 @@ const LEDGER_API_NAMES = {
   pieces: 'PIEZAS_WIP',
   finished: 'PRODUCTO_TERMINADO',
 };
-
-function BalanceGrid({ items, busy, emptyMessage }) {
-  return (
-    <TableContainer sx={{ maxHeight: 560 }}>
-      <Table
-        size="small"
-        stickyHeader
-        aria-label="Saldos del Kardex"
-        sx={{
-          minWidth: 1050,
-          '& th': { fontWeight: 800, whiteSpace: 'nowrap' },
-          '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' },
-          '& tbody tr:hover': { bgcolor: 'primary.50' },
-          '& td': { borderColor: 'divider' },
-        }}
-      >
-          <TableHead><TableRow>
-            <TableCell>Código</TableCell>
-            <TableCell>Artículo</TableCell>
-            <TableCell>Clase</TableCell>
-            <TableCell>Ubicación</TableCell>
-            <TableCell align="right">Físico</TableCell>
-            <TableCell align="right">Reservado</TableCell>
-            <TableCell align="right">No disponible</TableCell>
-            <TableCell align="right">Libre</TableCell>
-            <TableCell>Actualizado</TableCell>
-          </TableRow></TableHead>
-          <TableBody>
-            {items.map((item) => (
-              <TableRow key={item.id}>
-                <TableCell sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}>
-                  {item.articulo.codigo}
-                </TableCell>
-                <TableCell>
-                  <Typography fontWeight={700}>{item.articulo.nombre}</Typography>
-                </TableCell>
-                <TableCell>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={item.articulo.clase.replaceAll('_', ' ')}
-                  />
-                </TableCell>
-                <TableCell>
-                  <Typography variant="body2" fontWeight={650}>{item.ubicacion.nombre}</Typography>
-                  <Typography variant="caption" color="text.secondary">{item.ubicacion.codigo}</Typography>
-                </TableCell>
-                {[item.cantidad_fisica, item.cantidad_reservada, item.cantidad_no_disponible].map((value, index) => (
-                  <TableCell
-                    key={`${item.id}-${index}`}
-                    align="right"
-                    sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
-                  >
-                    {value} {inventoryUnit(item)}
-                  </TableCell>
-                ))}
-                <TableCell align="right">
-                  <Chip
-                    size="small"
-                    color={number(item.cantidad_libre) > 0 ? 'success' : 'default'}
-                    label={`${item.cantidad_libre} ${inventoryUnit(item)}`}
-                    sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 800 }}
-                  />
-                </TableCell>
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                  {item.updated_at ? new Date(item.updated_at).toLocaleString('es-PE') : '—'}
-                </TableCell>
-              </TableRow>
-            ))}
-            {!busy && items.length === 0 && (
-              <TableRow><TableCell colSpan={9}>
-                <Alert severity="info">{emptyMessage}</Alert>
-              </TableCell></TableRow>
-            )}
-          </TableBody>
-      </Table>
-    </TableContainer>
-  );
-}
-
-function MovementGrid({ items, busy }) {
-  return (
-    <TableContainer sx={{ maxHeight: 560 }}>
-      <Table
-        size="small"
-        stickyHeader
-        aria-label="Movimientos del Kardex"
-        sx={{
-          minWidth: 980,
-          '& th': { fontWeight: 800, whiteSpace: 'nowrap' },
-          '& tbody tr:nth-of-type(even)': { bgcolor: 'action.hover' },
-          '& tbody tr:hover': { bgcolor: 'primary.50' },
-        }}
-      >
-        <TableHead><TableRow>
-          <TableCell>Fecha</TableCell>
-          <TableCell>Código</TableCell>
-          <TableCell>Artículo</TableCell>
-          <TableCell>Ubicación</TableCell>
-          <TableCell>Tipo</TableCell>
-          <TableCell align="right">Variación</TableCell>
-          <TableCell align="right">Saldo resultante</TableCell>
-          <TableCell>Motivo</TableCell>
-        </TableRow></TableHead>
-        <TableBody>
-          {items.map((item) => (
-            <TableRow key={`${item.unidad || inventoryUnit(item)}-${item.id}`}>
-              <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                {item.created_at ? new Date(item.created_at).toLocaleString('es-PE') : '—'}
-              </TableCell>
-              <TableCell sx={{ fontWeight: 800 }}>{item.articulo_codigo}</TableCell>
-              <TableCell>{item.articulo_nombre}</TableCell>
-              <TableCell>{item.ubicacion_codigo || '—'}</TableCell>
-              <TableCell><Chip size="small" label={item.tipo.replaceAll('_', ' ')} /></TableCell>
-              <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {item.cantidad_delta} {item.unidad || 'UN'}
-              </TableCell>
-              <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {item.saldo_fisico_resultante} {item.unidad || 'UN'}
-              </TableCell>
-              <TableCell>{item.motivo}</TableCell>
-            </TableRow>
-          ))}
-          {!busy && items.length === 0 && (
-            <TableRow><TableCell colSpan={8}>
-              <Alert severity="info">No hay movimientos que coincidan con los filtros.</Alert>
-            </TableCell></TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </TableContainer>
-  );
-}
 
 function WarehouseFamilyGrid({ families, busy, onView }) {
   return (

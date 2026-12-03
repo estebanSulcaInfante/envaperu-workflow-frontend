@@ -35,8 +35,8 @@ export const prepararRetornoTransferenciaScm = (transferId, existenciaIds = []) 
   `/scm/v1/transferencias/${encodeURIComponent(transferId)}/retorno`,
   { existencia_ids: existenciaIds }, { headers: headers(true) },
 ));
-export const obtenerResumenInventarioScm = () => data(() => api.get(
-  '/scm/v1/inventario/resumen', { headers: headers() },
+export const obtenerResumenInventarioScm = (params = {}) => data(() => api.get(
+  '/scm/v1/inventario/resumen', { headers: headers(), params },
 ));
 export const obtenerTrazabilidadUnidadScm = (code) => data(() => api.get(
   `/scm/v1/unidades-logisticas/${encodeURIComponent(code)}/trazabilidad`,

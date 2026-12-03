@@ -77,7 +77,7 @@ const icons = {
   guide: HelpOutlineOutlinedIcon,
 };
 
-function navButtonSx(active, nested = false, collapsed = false) {
+function navButtonSx(active, nested = false, collapsed = false, locked = false) {
   return {
     width: '100%',
     boxSizing: 'border-box',
@@ -86,10 +86,10 @@ function navButtonSx(active, nested = false, collapsed = false) {
     pl: nested ? 6.5 : 1.5,
     pr: 1.25,
     borderRadius: 1,
-    color: nested ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.9)',
+    color: locked ? '#B8C4CF' : (nested ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.9)'),
     '&.Mui-selected': {
       bgcolor: nested ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.16)',
-      color: '#FFFFFF',
+      color: locked ? '#B8C4CF' : '#FFFFFF',
       '&::before': nested ? undefined : {
         content: '""',
         width: 3,
@@ -208,11 +208,11 @@ function NavigationList({
                         to={item.path}
                         selected={childActive}
                         aria-label={item.placeholder
-                          ? `${item.label} · fuera del piloto`
+                          ? `${item.label} · ${item.key === 'warehouse.kardex' ? 'bloqueado fuera del piloto' : 'fuera del piloto'}`
                           : undefined}
                         aria-current={childActive ? 'page' : undefined}
                         onClick={() => onNavigate(item.path)}
-                        sx={navButtonSx(childActive, true)}
+                        sx={navButtonSx(childActive, true, false, Boolean(item.placeholder))}
                       >
                         <ListItemText
                           primary={item.label}
@@ -222,7 +222,7 @@ function NavigationList({
                           <LockOutlinedIcon
                             fontSize="small"
                             aria-hidden="true"
-                            sx={{ ml: 1, color: 'rgba(255,255,255,0.72)' }}
+                            sx={{ ml: 1, color: '#B8C4CF' }}
                           />
                         )}
                       </ListItemButton>

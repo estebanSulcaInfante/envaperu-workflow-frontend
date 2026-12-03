@@ -21,7 +21,7 @@ const project = (actor, registry = workspaceFeatures) => buildActorWorkspace({
 describe('TS-010N2: proyección única del workspace', () => {
   it.each([
     ['control.productionProgress', 'production.fabrication', ['OT_VER']],
-    ['control.inventory', 'warehouse.kardex', ['INVENTARIO_VER', 'INVENTARIO_CONTROL_TRANSVERSAL']],
+    ['control.inventory', 'warehouse.kardexPieces', ['INVENTARIO_VER', 'INVENTARIO_CONTROL_TRANSVERSAL']],
   ])('CTL-02 conserva inicio y favorito heredado %s en su vista canónica', (oldKey, newKey, capabilities) => {
     const workspace = project({
       capacidades_efectivas: capabilities,
@@ -66,7 +66,7 @@ describe('TS-010N2: proyección única del workspace', () => {
       label: 'Auditor de inventario',
       focus: 'Revisar existencias y movimientos trazables.',
     });
-    expect(workspace.startFeature.key).toBe('warehouse.kardex');
+    expect(workspace.startFeature.key).toBe('warehouse.kardexPieces');
     expect(workspace.startFeature.pinned).toBe(true);
     expect(workspace.features.map((item) => item.key)).toContain('warehouse.kardex');
     expect(workspace.features.map((item) => item.key)).not.toContain('production.fabrication');
@@ -90,7 +90,7 @@ describe('TS-010N2: proyección única del workspace', () => {
     const workspace = project(actor);
 
     expect(workspace.features.map((item) => item.key)).not.toContain('production.fabrication');
-    expect(workspace.startFeature.key).toBe('warehouse.kardex');
+    expect(workspace.startFeature.key).toBe('warehouse.kardexPieces');
     expect(workspace.configurationWarnings.map((item) => item.code)).toEqual(
       expect.arrayContaining([
         WORKSPACE_WARNING.PREFERENCE_INELIGIBLE,
@@ -120,7 +120,7 @@ describe('TS-010N2: proyección única del workspace', () => {
 
     expect(workspace.primaryRole.id).toBe(2);
     expect(workspace.features.map((item) => item.key)).toEqual(
-      expect.arrayContaining(['production.fabrication', 'warehouse.kardex']),
+      expect.arrayContaining(['production.fabrication', 'warehouse.kardexPieces']),
     );
   });
 
@@ -283,11 +283,11 @@ describe('TS-010N2: proyección única del workspace', () => {
     const warehouse = workspace.areas.find((area) => area.key === 'warehouse');
 
     expect(warehouse.features.map((item) => item.key)).toEqual([
-      'warehouse.kardex', 'warehouse.availability', 'warehouse.missingReview',
-      'warehouse.mangaFicha', 'warehouse.transfers', 'warehouse.operations',
+      'warehouse.kardexPieces', 'warehouse.availability', 'warehouse.missingReview',
+      'warehouse.mangaFicha', 'warehouse.kardex', 'warehouse.transfers', 'warehouse.operations',
     ]);
     expect(warehouse.features.map((item) => item.sectionHeading)).toEqual([
-      'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS',
+      'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS', 'EXISTENCIAS',
       'OPERACIONES FÍSICAS', 'OPERACIONES FÍSICAS',
     ]);
   });
@@ -306,7 +306,7 @@ describe('TS-010N2: proyección única del workspace', () => {
     });
 
     expect(workspace.homeFeatures.slice(0, 2).map((item) => item.key)).toEqual([
-      'production.fabrication', 'warehouse.kardex',
+      'production.fabrication', 'warehouse.kardexPieces',
     ]);
   });
 

@@ -236,7 +236,7 @@ export default function WarehouseOperationsScm({ control = false, transfersOnly 
           <Typography variant="h6" fontWeight={800}>Piezas y WIP · stock medido en KG</Typography>
           <Typography variant="body2" color="text.secondary">Saldo físico, reservado, no disponible y libre en KG.</Typography>
         </Box>
-        {can('INVENTARIO_VER') && <Button component={RouterLink} to="/almacen/kardex" variant="outlined" size="small" aria-label="Abrir Kardex de piezas y WIP">Abrir Kardex</Button>}
+        {can('INVENTARIO_VER') && <Button component={RouterLink} to="/almacen/kardex-piezas" variant="outlined" size="small" aria-label="Abrir Inventario de piezas y WIP">Abrir Inventario</Button>}
       </Stack>
       {(!actorReady || busy) && !visibleError && kgItems.length === 0 ? (
         <Alert severity="info" sx={{ mt: 2 }}>Cargando saldos actuales en KG…</Alert>

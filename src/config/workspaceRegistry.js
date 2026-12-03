@@ -76,7 +76,7 @@ export const workspaceAreas = [
   { key: 'planning', label: 'Planificación', order: 10, icon: 'planning', path: '/planificacion' },
   { key: 'production', label: 'Producción', order: 20, icon: 'production', path: '/produccion/ordenes-fabricacion' },
   { key: 'materials', label: 'Materiales', order: 30, icon: 'materials', path: '/materiales/preparaciones' },
-  { key: 'warehouse', label: 'Almacén e inventario', order: 40, icon: 'warehouse', path: '/almacen/kardex' },
+  { key: 'warehouse', label: 'Almacén e inventario', order: 40, icon: 'warehouse', path: '/almacen/kardex-piezas' },
   { key: 'quality', label: 'Calidad', order: 45, icon: 'quality', path: '/calidad/reporte' },
   { key: 'control', label: 'Control', order: 50, icon: 'control', path: '/control/supervision-produccion' },
   { key: 'masters', label: 'Datos maestros', order: 100, icon: 'catalog', path: '/datos-maestros', support: true, childMode: 'hub' },
@@ -101,7 +101,35 @@ export const workspaceFeatures = [
   feature({ key: 'materials.internalSupply', areaKey: 'materials', sectionKey: 'internal-supply', label: 'Abastecimiento interno', description: 'Picking, entrega y retorno hacia Armado.', path: '/produccion/abastecimiento', aliases: ['/almacen/reservas-staging'], requiredAny: ['ABASTECIMIENTO_VER'], icon: 'internalSupply', defaultPriority: 30, task: true }),
   feature({ key: 'materials.reprocessing', areaKey: 'materials', sectionKey: 'reprocessing', label: 'Merma, reproceso y molienda', description: 'Gestiona merma y recuperación operativa.', path: '/produccion/reproceso', requiredAny: ['MOLIENDA_VER'], icon: 'recycling', defaultPriority: 40, task: true }),
 
-  feature({ key: 'warehouse.kardex', areaKey: 'warehouse', sectionKey: 'inventory', sectionHeading: 'EXISTENCIAS', sectionPriority: 10, label: 'Kardex y existencias', description: 'Consulta saldos y movimientos dentro del alcance asignado.', path: '/almacen/kardex', aliases: ['/produccion/kardex'], requiredAny: ['INVENTARIO_VER'], icon: 'inventory', defaultPriority: 10, keywords: ['inventario', 'existencias', 'movimientos'], task: true }),
+  feature({
+    key: 'warehouse.kardex',
+    areaKey: 'warehouse',
+    sectionKey: 'inventory',
+    sectionHeading: 'EXISTENCIAS',
+    sectionPriority: 10,
+    label: 'Kardex y existencias',
+    description: 'La consulta de piezas y WIP tiene un acceso propio.',
+    path: '/almacen/kardex',
+    aliases: ['/produccion/kardex'],
+    requiredAny: ['INVENTARIO_VER'],
+    placeholder: {
+      summary: 'En el Inventario de piezas y WIP puedes buscar una pieza o un subensamble y revisar sus movimientos en kilos.',
+      reason: 'El explorador general está cerrado.',
+      areaLabel: 'Almacén e inventario',
+      contextLabel: 'consulta de existencias',
+      returnPath: '/almacen/kardex-piezas',
+      returnLabel: 'Abrir Inventario de piezas y WIP',
+      guidePath: '/guia/scm',
+      guideLabel: 'Consultar la guía',
+    },
+    icon: 'inventory',
+    // Los accesos bloqueados se descubren después de las funciones ejecutables,
+    // aunque un rol haya guardado una preferencia histórica por la ruta.
+    defaultPriority: 29,
+    keywords: ['inventario', 'existencias', 'movimientos'],
+    task: false,
+  }),
+  feature({ key: 'warehouse.kardexPieces', areaKey: 'warehouse', sectionKey: 'inventory', sectionHeading: 'EXISTENCIAS', sectionPriority: 10, label: 'Inventario de piezas y WIP', description: 'Consulta saldo registrado y movimientos KG de piezas y WIP dentro del alcance asignado.', path: '/almacen/kardex-piezas', requiredAny: ['INVENTARIO_VER'], icon: 'inventory', defaultPriority: 11, keywords: ['piezas', 'WIP', 'existencias', 'movimientos'], task: true }),
   feature({ key: 'warehouse.availability', areaKey: 'warehouse', sectionKey: 'inventory', sectionHeading: 'EXISTENCIAS', sectionPriority: 10, label: 'Disponibilidad por PT', description: 'Consulta disponibilidad medida y potencial de producto terminado.', path: '/almacen/kardex/disponibilidad', requiredAny: ['INVENTARIO_VER'], icon: 'inventory', defaultPriority: 20, keywords: ['disponibilidad', 'producto terminado'], task: true }),
   feature({ key: 'warehouse.receiving', areaKey: 'warehouse', sectionKey: 'operations', sectionHeading: 'OPERACIONES FÍSICAS', sectionPriority: 20, label: 'Recibir desde Producción', description: 'Recibe mangas, ubica y resuelve Calidad.', path: '/produccion/recepcion-mangas', requiredAny: ['RECEPCION_MANGA_VER', 'CALIDAD_MANGA_VER'], icon: 'receipts', defaultPriority: 30, task: true }),
   feature({ key: 'warehouse.operations', areaKey: 'warehouse', sectionKey: 'operations', sectionHeading: 'OPERACIONES FÍSICAS', sectionPriority: 20, label: 'Salidas y retornos de Armado', description: 'Gestiona custodia KG, retiros, divisiones y retornos medidos.', path: '/almacen/salidas-retornos', aliases: ['/almacen/operaciones'], requiredAny: ['ABASTECIMIENTO_VER', 'PICKING_PREPARAR', 'PICKING_DESPACHAR'], icon: 'warehouse', defaultPriority: 40, keywords: ['QR', 'pickup', 'custodia', 'retorno'], task: true }),
@@ -259,7 +287,11 @@ export const buildAreaNavigation = ({
       ...area,
       // Las areas con hub tienen un punto de entrada propio que organiza sus
       // funciones. No debe sustituirse por el primer catalogo ordenado.
-      path: area.childMode === 'hub' ? area.path : (features[0]?.path || area.path),
+      path: area.childMode === 'hub'
+        ? area.path
+        : (features.find((item) => featureIsExecutable(item, runtimeFlags))?.path
+          || features[0]?.path
+          || area.path),
       features,
     };
   });

@@ -116,7 +116,7 @@ describe('workspace de almacenes y custodia', () => {
     expect(screen.getByText(/Código: ALM-PZ/)).toBeVisible();
     expect(screen.getByText('12.35 KG')).toBeVisible();
     expect(screen.getByText('9.24 KG')).toBeVisible();
-    expect(screen.getByRole('link', { name: /abrir kardex de piezas y wip/i })).toHaveAttribute('href', '/almacen/kardex');
+    expect(screen.getByRole('link', { name: /abrir inventario de piezas y wip/i })).toHaveAttribute('href', '/almacen/kardex-piezas');
     expect(screen.getByText('4 KG')).toBeVisible();
   });
 
