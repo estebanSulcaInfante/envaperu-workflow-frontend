@@ -1256,7 +1256,9 @@ export default function OtMangasScm({ view = 'all' }) {
   const [reliefForm, setReliefForm] = useState({
     workerId: '', reason: '', confirmEmptyStickers: false,
   });
-  const [busy, setBusy] = useState(true);
+  const [otherActionBusy, setBusy] = useState(true);
+  const [generatingPrelabels, setGeneratingPrelabels] = useState(false);
+  const busy = otherActionBusy || generatingPrelabels;
   const [planBusy, setPlanBusy] = useState(false);
   const [error, setError] = useState('');
   const [packagingBlocker, setPackagingBlocker] = useState(null);
@@ -3028,13 +3030,14 @@ export default function OtMangasScm({ view = 'all' }) {
     }
     const isCurrentWork = () => selectedWorkIdRef.current === selectedWork.id
       && actorIdRef.current === actorId;
-    setBusy(true);
+    setGeneratingPrelabels(true);
     setError('');
     try {
       const result = await generarEtiquetasPrepesaje(selectedLabels, prelabelRequest.current.id);
-      if (!isCurrentWork()) return;
+      if (actorIdRef.current !== actorId) return;
       prelabelRequest.current = null;
       setPrintJob(result);
+      if (!isCurrentWork()) return;
       setNotice(selectedLabels.length === 1
         ? 'Preetiqueta generada y pendiente de impresión.'
         : `${selectedLabels.length} preetiquetas generadas en un trabajo pendiente de impresión.`);
@@ -3049,7 +3052,7 @@ export default function OtMangasScm({ view = 'all' }) {
         ? mensajeErrorScm(requestError, 'No se generaron las preetiquetas.')
         : 'No se pudo confirmar la generación. Vuelve a intentar con la misma selección para recuperar el trabajo.');
     } finally {
-      if (isCurrentWork()) setBusy(false);
+      setGeneratingPrelabels(false);
     }
   };
 

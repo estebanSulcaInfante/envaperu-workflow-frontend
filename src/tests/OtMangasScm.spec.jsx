@@ -1923,7 +1923,6 @@ describe('OT de máquina, Trabajos de color y mangas', () => {
       ...greenManga, public_id: `green-${i + 1}`, codigo: `VERDE-${i + 1}`,
     }));
     const ot = { ...machineOt, trabajos_color: [{ ...greenWork, mangas: [...mangas, weighedManga] }, blueWork] };
-    scmMocks.listarOtScm.mockResolvedValueOnce({ items: [ot] });
     scmMocks.obtenerOtScm.mockResolvedValueOnce({ ot });
     scmMocks.generarEtiquetasPrepesaje.mockRejectedValueOnce(new Error('response lost'));
     renderSubject();
@@ -1943,6 +1942,22 @@ describe('OT de máquina, Trabajos de color y mangas', () => {
     expect(ids).toEqual(mangas.map((manga) => manga.public_id));
     expect(requestId).toEqual(expect.any(String));
     expect(retry).toEqual([ids, requestId]);
+  });
+
+  it('recupera el trabajo aunque el operador cambie de color mientras se genera', async () => {
+    const user = userEvent.setup();
+    let finish;
+    scmMocks.generarEtiquetasPrepesaje.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderSubject();
+    await user.click(await screen.findByRole('checkbox', { name: 'Imprimir manga MNG-VERDE-001' }));
+    await user.click(screen.getByRole('button', { name: 'Generar 1 preetiqueta' }));
+    await user.click(screen.getByRole('button', { name: /Ver mangas de AZUL/i }));
+    expect(await screen.findByText('MNG-AZUL-001')).toBeVisible();
+    finish({ print_job_id: 'trabajo-del-verde', labels: [{}] });
+    expect(await screen.findByText('trabajo-del-verde')).toBeVisible();
+    const blue = screen.getByRole('checkbox', { name: 'Imprimir manga MNG-AZUL-001' });
+    await waitFor(() => expect(blue).toBeEnabled());
+    expect(blue).not.toBeChecked();
   });
 
   it('conserva el trabajo generado y ofrece copiarlo o abrir su vista previa local', async () => {
