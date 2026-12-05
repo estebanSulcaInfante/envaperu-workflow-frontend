@@ -1906,7 +1906,7 @@ describe('OT de máquina, Trabajos de color y mangas', () => {
     await user.click(screen.getByRole('button', { name: /Ver mangas de AZUL/i }));
     expect(screen.queryByText('MNG-VERDE-001')).not.toBeInTheDocument();
     expect(await screen.findByText('MNG-AZUL-001')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Selecciona hasta 2 mangas' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Generar preetiquetas' })).toBeDisabled();
 
     await user.click(screen.getByRole('checkbox', {
       name: 'Imprimir manga MNG-AZUL-001',
@@ -1914,7 +1914,35 @@ describe('OT de máquina, Trabajos de color y mangas', () => {
     await user.click(screen.getByRole('button', { name: 'Generar 1 preetiqueta' }));
     await waitFor(() => expect(
       scmMocks.generarEtiquetasPrepesaje,
-    ).toHaveBeenCalledWith(['manga-blue-1']));
+    ).toHaveBeenCalledWith(['manga-blue-1'], expect.any(String)));
+  });
+
+  it('genera siete preetiquetas elegibles en un solo trabajo y recupera el mismo pedido si se pierde la respuesta', async () => {
+    const user = userEvent.setup();
+    const mangas = Array.from({ length: 7 }, (_, i) => ({
+      ...greenManga, public_id: `green-${i + 1}`, codigo: `VERDE-${i + 1}`,
+    }));
+    const ot = { ...machineOt, trabajos_color: [{ ...greenWork, mangas: [...mangas, weighedManga] }, blueWork] };
+    scmMocks.listarOtScm.mockResolvedValueOnce({ items: [ot] });
+    scmMocks.obtenerOtScm.mockResolvedValueOnce({ ot });
+    scmMocks.generarEtiquetasPrepesaje.mockRejectedValueOnce(new Error('response lost'));
+    renderSubject();
+    const selectAll = await screen.findByRole('checkbox', { name: /seleccionar todas las mangas pendientes/i });
+    await user.click(selectAll);
+    expect(screen.getByRole('checkbox', { name: 'Imprimir manga MNG-PESADA-001' })).not.toBeChecked();
+    const last = screen.getByRole('checkbox', { name: 'Imprimir manga VERDE-7' });
+    await user.click(last);
+    expect(screen.getByRole('button', { name: 'Generar 6 preetiquetas' })).toBeEnabled();
+    await user.click(last);
+    const generate = screen.getByRole('button', { name: 'Generar 7 preetiquetas' });
+    await user.click(generate);
+    await screen.findByText(/no se pudo confirmar/i);
+    await user.click(generate);
+    await waitFor(() => expect(scmMocks.generarEtiquetasPrepesaje).toHaveBeenCalledTimes(2));
+    const [[ids, requestId], retry] = scmMocks.generarEtiquetasPrepesaje.mock.calls;
+    expect(ids).toEqual(mangas.map((manga) => manga.public_id));
+    expect(requestId).toEqual(expect.any(String));
+    expect(retry).toEqual([ids, requestId]);
   });
 
   it('conserva el trabajo generado y ofrece copiarlo o abrir su vista previa local', async () => {

@@ -171,10 +171,10 @@ export const agregarMangasTrabajoColorScm = (workId, payload) => body(() => api.
   payload,
   { headers: headers(true) },
 ));
-export const generarEtiquetasPrepesaje = (mangaIds) => body(() => api.post(
+export const generarEtiquetasPrepesaje = (mangaIds, operationId) => body(() => api.post(
   `/scm/v1/mangas/${mangaIds[0]}/etiquetas-prepesaje`,
   { manga_ids: mangaIds },
-  { headers: headers(true) },
+  { headers: headers(true, operationId) },
 ));
 export const cambiarEstadoOtScm = (otId, action, version) => body(() => api.post(
   `/scm/v1/ots/${otId}/${action}`,

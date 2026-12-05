@@ -752,6 +752,10 @@ const workWeighingRows = (work) => [
   ...(work?.mangas_regularizadas || []),
 ];
 
+const canGeneratePrelabel = (manga) => (
+  !manga.regularizado && manga.estado === 'PLANIFICADA' && !manga.etiqueta_vigente
+);
+
 function ColorWorkQueue({ works, selectedWorkId, onSelect, compact = false }) {
   if (!works.length) {
     return (
@@ -906,7 +910,7 @@ function MangaTable({
             );
           }
           const labelChecked = selectedLabels.includes(manga.public_id);
-          const labelEligible = !manga.etiqueta_vigente && manga.estado === 'PLANIFICADA';
+          const labelEligible = canGeneratePrelabel(manga);
           const weighable = [
             'PESADA', 'ETIQUETADA_FINAL', 'PENDIENTE_RECEPCION_ALMACEN', 'ANULADA',
           ].includes(manga.estado) || (canReattributeManga && manga.continuidad?.ultimo_control);
@@ -935,7 +939,7 @@ function MangaTable({
                       size="small"
                       inputProps={{ 'aria-label': `Imprimir manga ${manga.codigo}` }}
                       checked={labelChecked}
-                      disabled={!canPrelabel || !labelEligible || (!labelChecked && selectedLabels.length >= 2)}
+                      disabled={!canPrelabel || !labelEligible}
                       onChange={() => onToggleLabel(manga.public_id)}
                     />}
                     label="Imprimir"
@@ -993,7 +997,7 @@ function MangaTable({
               );
             }
             const labelChecked = selectedLabels.includes(manga.public_id);
-            const labelEligible = !manga.etiqueta_vigente && manga.estado === 'PLANIFICADA';
+            const labelEligible = canGeneratePrelabel(manga);
             return (
               <TableRow key={manga.public_id} selected={labelChecked}>
                 <TableCell padding="checkbox">
@@ -1002,10 +1006,7 @@ function MangaTable({
                       size="small"
                       inputProps={{ 'aria-label': `Imprimir manga ${manga.codigo}` }}
                       checked={labelChecked}
-                      disabled={
-                        !canPrelabel || !labelEligible
-                        || (!labelChecked && selectedLabels.length >= 2)
-                      }
+                      disabled={!canPrelabel || !labelEligible}
                       onChange={() => onToggleLabel(manga.public_id)}
                     />
                   </Stack>
@@ -1240,7 +1241,8 @@ export default function OtMangasScm({ view = 'all' }) {
   const [mangaAllocation, setMangaAllocation] = useState({
     plan_linea_id: '', cantidad_un: '', motivo: '',
   });
-  const [selectedLabels, setSelectedLabels] = useState([]);
+  const [selectedLabelIds, setSelectedLabels] = useState([]);
+  const prelabelRequest = useRef(null);
   const [selectedRelief, setSelectedRelief] = useState([]);
   const [reliefDialogOpen, setReliefDialogOpen] = useState(false);
   const [reliefError, setReliefError] = useState('');
@@ -1469,6 +1471,12 @@ export default function OtMangasScm({ view = 'all' }) {
     () => works.find((item) => item.id === selectedWorkId) || null,
     [works, selectedWorkId],
   );
+  const eligibleLabelIds = useMemo(() => (selectedWork?.mangas || [])
+    .filter(canGeneratePrelabel).map((manga) => manga.public_id), [selectedWork]);
+  const selectedLabels = useMemo(() => {
+    const selected = new Set(selectedLabelIds);
+    return eligibleLabelIds.filter((id) => selected.has(id));
+  }, [eligibleLabelIds, selectedLabelIds]);
   const [assignmentCorrectionTargets, setAssignmentCorrectionTargets] = useState([]);
   const ordersWithMoldCatalog = useMemo(() => {
     const moldsByCode = new Map(catalogs.molds.map((mold) => [
@@ -3013,18 +3021,23 @@ export default function OtMangasScm({ view = 'all' }) {
   };
 
   const generateLabels = async () => {
-    if (selectedLabels.length < 1 || selectedLabels.length > 2) {
-      setError('Selecciona una o dos mangas del mismo Trabajo de color.');
-      return;
+    if (busy || !selectedLabels.length) return;
+    const selection = JSON.stringify([actorId, selectedWork.id, selectedLabels]);
+    if (prelabelRequest.current?.selection !== selection) {
+      prelabelRequest.current = { selection, id: crypto.randomUUID() };
     }
+    const isCurrentWork = () => selectedWorkIdRef.current === selectedWork.id
+      && actorIdRef.current === actorId;
     setBusy(true);
     setError('');
     try {
-      const result = await generarEtiquetasPrepesaje(selectedLabels);
+      const result = await generarEtiquetasPrepesaje(selectedLabels, prelabelRequest.current.id);
+      if (!isCurrentWork()) return;
+      prelabelRequest.current = null;
       setPrintJob(result);
-      setNotice(
-        `Trabajo ${result.print_job_id}: preetiqueta generada y pendiente de impresión.`,
-      );
+      setNotice(selectedLabels.length === 1
+        ? 'Preetiqueta generada y pendiente de impresión.'
+        : `${selectedLabels.length} preetiquetas generadas en un trabajo pendiente de impresión.`);
       setSelectedLabels([]);
       try {
         await loadOts(selectedOt.public_id, selectedWork.id);
@@ -3032,9 +3045,11 @@ export default function OtMangasScm({ view = 'all' }) {
         setNotice((current) => `${current} Aplicado, pero no actualizado. Usa Actualizar; no reenvíes la acción.`);
       }
     } catch (requestError) {
-      setError(mensajeErrorScm(requestError, 'No se generaron las preetiquetas.'));
+      if (isCurrentWork()) setError(requestError?.response
+        ? mensajeErrorScm(requestError, 'No se generaron las preetiquetas.')
+        : 'No se pudo confirmar la generación. Vuelve a intentar con la misma selección para recuperar el trabajo.');
     } finally {
-      setBusy(false);
+      if (isCurrentWork()) setBusy(false);
     }
   };
 
@@ -3508,7 +3523,7 @@ export default function OtMangasScm({ view = 'all' }) {
 
   const prelabelButtonText = selectedLabels.length
     ? `Generar ${selectedLabels.length} preetiqueta${selectedLabels.length > 1 ? 's' : ''}`
-    : 'Selecciona hasta 2 mangas';
+    : 'Generar preetiquetas';
   const overviewParams = new URLSearchParams({
     fecha: listFilters.fecha_operativa,
     turno: listFilters.turno,
@@ -3571,11 +3586,23 @@ export default function OtMangasScm({ view = 'all' }) {
         <Typography fontWeight={850} sx={{ flex: 1 }}>
           Mangas de {selectedWork.color}
         </Typography>
+        {canPrelabel && eligibleLabelIds.length > 1 && (
+          <FormControlLabel
+            control={<Checkbox
+              size="small"
+              checked={selectedLabels.length === eligibleLabelIds.length}
+              indeterminate={selectedLabels.length > 0 && selectedLabels.length < eligibleLabelIds.length}
+              disabled={busy}
+              onChange={(_, checked) => setSelectedLabels(checked ? eligibleLabelIds : [])}
+            />}
+            label="Seleccionar todas las mangas pendientes"
+          />
+        )}
         {canPrelabel && (
           <Button
             variant="contained"
             startIcon={<PrintOutlinedIcon />}
-            disabled={!selectedLabels.length || selectedLabels.length > 2}
+            disabled={busy || !selectedLabels.length}
             onClick={generateLabels}
           >
             {prelabelButtonText}
@@ -3592,7 +3619,7 @@ export default function OtMangasScm({ view = 'all' }) {
       </Stack>
       <MangaTable
         work={selectedWork}
-        canPrelabel={canPrelabel}
+        canPrelabel={canPrelabel && !busy}
         canAnnulManga={canAnnulManga}
         canReplaceLabel={canReplaceLabel}
         canViewWeighing={canViewWeighing}
