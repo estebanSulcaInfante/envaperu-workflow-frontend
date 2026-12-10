@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DirectKgBatchWithdrawals from '../components/DirectKgBatchWithdrawals';
 import { FeedbackProvider } from '../context/FeedbackContext';
@@ -100,6 +100,66 @@ const pendingFixture = () => {
 };
 
 describe('salida directa KG a Armado', () => {
+  it('muestra Inicio para el origen exacto de Estación 2 y apunta al selector fijo', () => {
+    window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-2');
+
+    render(<DirectKgBatchWithdrawals />);
+
+    expect(screen.getByRole('link', { name: 'Inicio' })).toHaveAttribute(
+      'href',
+      'http://127.0.0.1:5196/?inicio=1',
+    );
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('no muestra Inicio para un origen ambiguo ni usa returnUrl controlado por usuario', () => {
+    window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-02&returnUrl=https%3A%2F%2Fevil.example');
+
+    render(<DirectKgBatchWithdrawals />);
+
+    expect(screen.queryByRole('link', { name: 'Inicio' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /evil\.example/i })).not.toBeInTheDocument();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('bloquea Inicio durante una solicitud pendiente y permite salir tras recuperarla', async () => {
+    window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-2');
+    const intent = pendingFixture();
+    api.recover.mockResolvedValue({ operation_id: intent.key, cantidad_unidades: 1, total_kg: '12.500', retiros: [] });
+
+    render(<DirectKgBatchWithdrawals />);
+
+    const home = await screen.findByRole('link', { name: 'Inicio' });
+    expect(home).toHaveAttribute('aria-disabled', 'true');
+    const click = createEvent.click(home);
+    fireEvent(home, click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(screen.getByText(/usa Recuperar/i)).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recuperar' }));
+    await screen.findByRole('button', { name: 'Nueva salida' });
+    expect(screen.getByRole('link', { name: 'Inicio' })).not.toHaveAttribute('aria-disabled');
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('bloquea Inicio si falla el guardado de la primera lectura y conserva el código para reintentar', async () => {
+    window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-2');
+    render(<DirectKgBatchWithdrawals />);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+
+    const input = screen.getByLabelText('Escanear etiqueta de manga');
+    fireEvent.change(input, { target: { value: 'A' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByText(/No se pudo guardar el borrador local/i);
+
+    const home = screen.getByRole('link', { name: 'Inicio' });
+    expect(home).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(home);
+    expect(screen.getByText(/No se guardó el borrador/i)).toBeVisible();
+    expect(input).toHaveValue('A');
+    window.history.replaceState({}, '', '/');
+  });
+
   it('deduplica lecturas repetidas del mismo código rechazado y conserva recuperación', async () => {
     api.resolve.mockRejectedValue(new Error('Etiqueta no encontrada'));
     render(<DirectKgBatchWithdrawals />);

@@ -17,6 +17,7 @@ import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import SendIcon from '@mui/icons-material/Send';
 import RestoreIcon from '@mui/icons-material/Restore';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import HomeIcon from '@mui/icons-material/Home';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useScmActor } from '../context/ScmActorContext';
 import { listarTrabajadoresWorkspace } from '../services/workspaceAdminApi';
@@ -36,6 +37,7 @@ const ELIGIBLE_STATES = new Set([
 const ELIGIBLE_QUALITY = new Set(['LIBERADA', 'SIN_CONTROL']);
 const SCAN_QUEUE_LIMIT = 32;
 const BATCH_VALIDATION_LIMIT = 500;
+const STATION_TWO_HOME_URL = 'http://127.0.0.1:5196/?inicio=1';
 
 const emptyDraft = { context: 'ARMADO', reason: '', holderId: '', holderName: '', documentType: '', documentId: '' };
 const asWorkerName = (worker) => worker.nombre_corto || worker.nombre || [worker.nombres, worker.apellidos].filter(Boolean).join(' ') || `Trabajador ${worker.id}`;
@@ -1082,6 +1084,17 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
   const pendingScanCount = scanReads.filter((read) => read.status === 'waiting' || read.status === 'validating').length;
   const needsRevalidationCount = candidates.filter((candidate) => candidate.status === 'needs_revalidation').length;
   const contextIncomplete = !draft.reason.trim() || !draft.holderId;
+  const originParams = new URLSearchParams(globalThis.window?.location?.search || '');
+  const stationTwoOrigin = globalThis.window?.location?.pathname === '/almacen/salidas-retornos'
+    && originParams.getAll('origen').length === 1
+    && originParams.get('origen') === 'estacion-2';
+  const homeNavigationBlocked = stationTwoOrigin && (
+    confirming
+    || revalidating
+    || !!pending
+    || pendingScanCount > 0
+    || (!!storageError && (candidates.length > 0 || scanReads.length > 0 || !!code.trim()))
+  );
   const displayRows = useMemo(() => {
     const rows = [];
     const seenReads = new Set();
@@ -1109,6 +1122,16 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     return rows;
   }, [candidates, scanReads]);
 
+  const handleHomeNavigation = (event) => {
+    if (!homeNavigationBlocked) return;
+    event.preventDefault();
+    if (storageError) {
+      setNotice('No se guardó el borrador. Mantén esta sesión abierta, recupera el almacenamiento y reintenta antes de ir a Inicio.', { severity: 'warning', persistent: true });
+      return;
+    }
+    setNotice('Hay lecturas o un envío activo. Espera a que termine y reintenta. Si aparece una solicitud pendiente, usa Recuperar.', { severity: 'warning', persistent: true });
+  };
+
   const startNew = () => {
     setComplete(null);
     setPending(null);
@@ -1128,9 +1151,23 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
 
   return <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2, md: 3 }, borderRadius: { xs: 1.5, md: 2 } }} aria-label="Salida directa de KG a Armado">
     <Stack spacing={{ xs: 1.5, md: 2 }}>
-      <Box>
-        <Typography variant="h5" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>Salida directa a Armado</Typography>
-        <Typography color="text.secondary" sx={{ mt: 0.35 }}>Escanea cada manga, revisa el lote y confirma la salida.</Typography>
+      <Box sx={{ display: 'flex', alignItems: { xs: 'flex-start', sm: 'center' }, justifyContent: 'space-between', gap: 1.5 }}>
+        <Box>
+          <Typography variant="h5" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>Salida directa a Armado</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.35 }}>Escanea cada manga, revisa el lote y confirma la salida.</Typography>
+        </Box>
+        {stationTwoOrigin && <Button
+          component="a"
+          href={STATION_TWO_HOME_URL}
+          variant="outlined"
+          size="small"
+          startIcon={<HomeIcon aria-hidden="true" />}
+          onClick={handleHomeNavigation}
+          aria-disabled={homeNavigationBlocked || undefined}
+          sx={{ minHeight: 40, flexShrink: 0 }}
+        >
+          Inicio
+        </Button>}
       </Box>
       {!hasCapabilities && <Alert severity="warning">Para confirmar se necesitan PICKING_PREPARAR y PICKING_DESPACHAR. Puedes revisar la selección mientras se habilitan ambas capacidades.</Alert>}
       {storageError && (
