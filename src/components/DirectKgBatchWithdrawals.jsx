@@ -1162,7 +1162,8 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
         {stationTwoOrigin && (
           <Stack component="nav" aria-label="Estación 2" direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             {STATION_TWO_LINKS.map(({ label, href }, index) => (
-              <Button key={href} component="a" href={href} variant="outlined" size="small"
+              <Button key={href} component={homeNavigationBlocked ? 'button' : 'a'} role="link"
+                href={homeNavigationBlocked ? undefined : href} variant="outlined" size="small"
                 startIcon={index === 0 ? <HomeIcon aria-hidden="true" /> : undefined}
                 onClick={handleHomeNavigation} aria-disabled={homeNavigationBlocked || undefined}
                 sx={{ minHeight: 40, whiteSpace: 'nowrap' }}>

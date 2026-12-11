@@ -132,6 +132,8 @@ describe('salida directa KG a Armado', () => {
 
     const home = await screen.findByRole('link', { name: 'Inicio' });
     expect(home).toHaveAttribute('aria-disabled', 'true');
+    expect(home).not.toHaveAttribute('href');
+    expect(screen.getByRole('link', { name: 'Ir a pesar' })).not.toHaveAttribute('href');
     expect(screen.getByRole('link', {name: 'Ir a pesar'})).toHaveAttribute('aria-disabled', 'true');
     const click = createEvent.click(home);
     fireEvent(home, click);
