@@ -37,7 +37,10 @@ const ELIGIBLE_STATES = new Set([
 const ELIGIBLE_QUALITY = new Set(['LIBERADA', 'SIN_CONTROL']);
 const SCAN_QUEUE_LIMIT = 32;
 const BATCH_VALIDATION_LIMIT = 500;
-const STATION_TWO_HOME_URL = 'http://127.0.0.1:5196/?inicio=1';
+const STATION_TWO_LINKS = [
+  { label: 'Inicio', href: 'http://127.0.0.1:5196/?inicio=1&volver=lote' },
+  { label: 'Ir a pesar', href: 'http://127.0.0.1:5196/retornos?volver=lote' },
+];
 
 const emptyDraft = { context: 'ARMADO', reason: '', holderId: '', holderName: '', documentType: '', documentId: '' };
 const asWorkerName = (worker) => worker.nombre_corto || worker.nombre || [worker.nombres, worker.apellidos].filter(Boolean).join(' ') || `Trabajador ${worker.id}`;
@@ -1126,7 +1129,7 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
     if (!homeNavigationBlocked) return;
     event.preventDefault();
     if (storageError) {
-      setNotice('No se guardó el borrador. Mantén esta sesión abierta, recupera el almacenamiento y reintenta antes de ir a Inicio.', { severity: 'warning', persistent: true });
+      setNotice('No se guardó el borrador. Recupera el almacenamiento antes de salir de esta vista.', { severity: 'warning', persistent: true });
       return;
     }
     setNotice('Hay lecturas o un envío activo. Espera a que termine y reintenta. Si aparece una solicitud pendiente, usa Recuperar.', { severity: 'warning', persistent: true });
@@ -1156,18 +1159,18 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
           <Typography variant="h5" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>Salida directa a Armado</Typography>
           <Typography color="text.secondary" sx={{ mt: 0.35 }}>Escanea cada manga, revisa el lote y confirma la salida.</Typography>
         </Box>
-        {stationTwoOrigin && <Button
-          component="a"
-          href={STATION_TWO_HOME_URL}
-          variant="outlined"
-          size="small"
-          startIcon={<HomeIcon aria-hidden="true" />}
-          onClick={handleHomeNavigation}
-          aria-disabled={homeNavigationBlocked || undefined}
-          sx={{ minHeight: 40, flexShrink: 0 }}
-        >
-          Inicio
-        </Button>}
+        {stationTwoOrigin && (
+          <Stack component="nav" aria-label="Estación 2" direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            {STATION_TWO_LINKS.map(({ label, href }, index) => (
+              <Button key={href} component="a" href={href} variant="outlined" size="small"
+                startIcon={index === 0 ? <HomeIcon aria-hidden="true" /> : undefined}
+                onClick={handleHomeNavigation} aria-disabled={homeNavigationBlocked || undefined}
+                sx={{ minHeight: 40, whiteSpace: 'nowrap' }}>
+                {label}
+              </Button>
+            ))}
+          </Stack>
+        )}
       </Box>
       {!hasCapabilities && <Alert severity="warning">Para confirmar se necesitan PICKING_PREPARAR y PICKING_DESPACHAR. Puedes revisar la selección mientras se habilitan ambas capacidades.</Alert>}
       {storageError && (

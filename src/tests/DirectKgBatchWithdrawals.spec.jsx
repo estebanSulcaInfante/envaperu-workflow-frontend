@@ -107,8 +107,9 @@ describe('salida directa KG a Armado', () => {
 
     expect(screen.getByRole('link', { name: 'Inicio' })).toHaveAttribute(
       'href',
-      'http://127.0.0.1:5196/?inicio=1',
+      'http://127.0.0.1:5196/?inicio=1&volver=lote',
     );
+    expect(screen.getByRole('link', { name: 'Ir a pesar' })).toHaveAttribute('href', 'http://127.0.0.1:5196/retornos?volver=lote');
     window.history.replaceState({}, '', '/');
   });
 
@@ -131,6 +132,7 @@ describe('salida directa KG a Armado', () => {
 
     const home = await screen.findByRole('link', { name: 'Inicio' });
     expect(home).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('link', {name: 'Ir a pesar'})).toHaveAttribute('aria-disabled', 'true');
     const click = createEvent.click(home);
     fireEvent(home, click);
     expect(click.defaultPrevented).toBe(true);
@@ -744,7 +746,7 @@ describe('salida directa KG a Armado', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar salida a Armado' }));
     await waitFor(() => expect(api.workers).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('Selecciona un tenedor físico vigente para Armado.')).toBeVisible();
-    expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText('Escanear etiqueta de manga')).toHaveFocus());
     expect(api.create).not.toHaveBeenCalled();
   });
 
