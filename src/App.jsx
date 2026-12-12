@@ -60,6 +60,7 @@ import WarehouseOperationsScm from './components/WarehouseOperationsScm';
 import WarehouseKgCustodyScm from './components/WarehouseKgCustodyScm';
 import Mn31DespachoScm from './components/Mn31DespachoScm';
 import WarehouseSetupScm from './components/WarehouseSetupScm';
+import StationAccessAdmin from './components/StationAccessAdmin';
 import InventoryC66Scm from './components/InventoryC66Scm';
 import InventoryMissingReviewScm from './components/InventoryMissingReviewScm';
 import MangaFichaScm from './components/MangaFichaScm';
@@ -346,6 +347,7 @@ function App() {
                 <Route path="/configuracion" element={workspace('admin.settings', <RecepcionMateriales forcedSection="configuracion" />)} />
                 <Route path="/administracion/roles-capacidades" element={workspace('admin.roles', <RolesCapabilitiesAdmin />)} />
                 <Route path="/administracion/almacenes" element={workspace('admin.warehouses', <WarehouseSetupScm />)} />
+                <Route path="/administracion/estaciones" element={workspace('admin.stations', <StationAccessAdmin />)} />
 
                 <Route path="/ordenes" element={<Navigate to="/produccion/ordenes" replace />} />
                 <Route path="/ordenes/nueva" element={<Navigate to="/produccion/ordenes/nueva-excepcional" replace />} />

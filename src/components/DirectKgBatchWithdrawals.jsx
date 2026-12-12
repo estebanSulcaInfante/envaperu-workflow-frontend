@@ -37,10 +37,16 @@ const ELIGIBLE_STATES = new Set([
 const ELIGIBLE_QUALITY = new Set(['LIBERADA', 'SIN_CONTROL']);
 const SCAN_QUEUE_LIMIT = 32;
 const BATCH_VALIDATION_LIMIT = 500;
-const STATION_TWO_LINKS = [
-  { label: 'Inicio', href: 'http://127.0.0.1:5196/?inicio=1&volver=lote' },
-  { label: 'Ir a pesar', href: 'http://127.0.0.1:5196/retornos?volver=lote' },
-];
+const STATION_LINKS = {
+  'estacion-1': [
+    { label: 'Inicio', href: 'http://127.0.0.1:5050/?tab=scm-production&volver=lote' },
+    { label: 'Ir a pesar', href: 'http://127.0.0.1:5050/retornos?volver=lote' },
+  ],
+  'estacion-2': [
+    { label: 'Inicio', href: 'http://127.0.0.1:5196/?inicio=1&volver=lote' },
+    { label: 'Ir a pesar', href: 'http://127.0.0.1:5196/retornos?volver=lote' },
+  ],
+};
 
 const emptyDraft = { context: 'ARMADO', reason: '', holderId: '', holderName: '', documentType: '', documentId: '' };
 const asWorkerName = (worker) => worker.nombre_corto || worker.nombre || [worker.nombres, worker.apellidos].filter(Boolean).join(' ') || `Trabajador ${worker.id}`;
@@ -1088,10 +1094,13 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
   const needsRevalidationCount = candidates.filter((candidate) => candidate.status === 'needs_revalidation').length;
   const contextIncomplete = !draft.reason.trim() || !draft.holderId;
   const originParams = new URLSearchParams(globalThis.window?.location?.search || '');
-  const stationTwoOrigin = globalThis.window?.location?.pathname === '/almacen/salidas-retornos'
+  const stationOrigin = globalThis.window?.location?.pathname === '/almacen/salidas-retornos'
     && originParams.getAll('origen').length === 1
-    && originParams.get('origen') === 'estacion-2';
-  const homeNavigationBlocked = stationTwoOrigin && (
+    && ['estacion-1', 'estacion-2'].includes(originParams.get('origen'));
+  const stationOriginId = stationOrigin ? originParams.get('origen') : null;
+  const stationLinks = STATION_LINKS[stationOriginId] || [];
+  const hideReturnWeighing = originParams.get('retornos') === '0';
+  const homeNavigationBlocked = stationOrigin && (
     confirming
     || revalidating
     || !!pending
@@ -1159,9 +1168,9 @@ export default function DirectKgBatchWithdrawals({ readOnly = false }) {
           <Typography variant="h5" fontWeight={800} sx={{ letterSpacing: '-0.02em' }}>Salida directa a Armado</Typography>
           <Typography color="text.secondary" sx={{ mt: 0.35 }}>Escanea cada manga, revisa el lote y confirma la salida.</Typography>
         </Box>
-        {stationTwoOrigin && (
-          <Stack component="nav" aria-label="Estación 2" direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-            {STATION_TWO_LINKS.map(({ label, href }, index) => (
+        {stationOrigin && (
+          <Stack component="nav" aria-label={`Estación ${stationOriginId?.replace('estacion-', '')}`} direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            {stationLinks.filter(({ label }) => !(hideReturnWeighing && label === 'Ir a pesar')).map(({ label, href }, index) => (
               <Button key={href} component={homeNavigationBlocked ? 'button' : 'a'} role="link"
                 href={homeNavigationBlocked ? undefined : href} variant="outlined" size="small"
                 startIcon={index === 0 ? <HomeIcon aria-hidden="true" /> : undefined}

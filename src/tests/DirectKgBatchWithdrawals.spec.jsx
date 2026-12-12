@@ -113,6 +113,32 @@ describe('salida directa KG a Armado', () => {
     window.history.replaceState({}, '', '/');
   });
 
+  it('muestra los enlaces fijos de Estación 1 en el puerto SCM y conserva el lote', () => {
+    window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-1');
+
+    render(<DirectKgBatchWithdrawals />);
+
+    expect(screen.getByRole('link', { name: 'Inicio' })).toHaveAttribute(
+      'href',
+      'http://127.0.0.1:5050/?tab=scm-production&volver=lote',
+    );
+    expect(screen.getByRole('link', { name: 'Ir a pesar' })).toHaveAttribute(
+      'href',
+      'http://127.0.0.1:5050/retornos?volver=lote',
+    );
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('omite Ir a pesar cuando el origen indica que no hay retornos', () => {
+    window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-1&retornos=0');
+
+    render(<DirectKgBatchWithdrawals />);
+
+    expect(screen.getByRole('link', { name: 'Inicio' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Ir a pesar' })).not.toBeInTheDocument();
+    window.history.replaceState({}, '', '/');
+  });
+
   it('no muestra Inicio para un origen ambiguo ni usa returnUrl controlado por usuario', () => {
     window.history.replaceState({}, '', '/almacen/salidas-retornos?origen=estacion-02&returnUrl=https%3A%2F%2Fevil.example');
 
